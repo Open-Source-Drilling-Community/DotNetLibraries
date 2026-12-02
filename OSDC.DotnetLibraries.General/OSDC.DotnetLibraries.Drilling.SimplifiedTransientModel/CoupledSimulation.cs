@@ -444,6 +444,9 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
             MechanicalMesh mechanicalMesh,
             HydraulicGeometry hydraulicGeometry,
             PreparedGrid preparedGrid,
+            CouplingOptions couplingOptions,
+            OnBottomCouplingOptions onBottomOptions,
+            HydraulicTransientSnapshot hydraulicSnapshot,
             object mechanicalState,
             object hydraulicState,
             object? bitState,
@@ -456,6 +459,9 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
             MechanicalMesh = mechanicalMesh;
             HydraulicGeometry = hydraulicGeometry;
             PreparedGrid = preparedGrid;
+            CouplingOptions = couplingOptions;
+            OnBottomOptions = onBottomOptions;
+            HydraulicSnapshot = hydraulicSnapshot;
             MechanicalState = mechanicalState;
             HydraulicState = hydraulicState;
             BitState = bitState;
@@ -468,9 +474,12 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
         public SimulationCalibration Calibration { get; }
         public MechanicalMesh MechanicalMesh { get; }
         public HydraulicGeometry HydraulicGeometry { get; }
+        public CouplingOptions CouplingOptions { get; }
+        public OnBottomCouplingOptions OnBottomOptions { get; }
         public double Time { get; }
 
         internal PreparedGrid PreparedGrid { get; }
+        internal HydraulicTransientSnapshot HydraulicSnapshot { get; }
         internal object MechanicalState { get; }
         internal object HydraulicState { get; }
         internal object? BitState { get; }
@@ -597,9 +606,90 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
             {
                 return new CoupledSimulationCheckpoint(
                     specification_, calibration_, mechanics_.Mesh, hydraulicGeometry_, preparedGrid_,
+                    options_, onBottomOptions_, hydraulics_.GetSnapshot(),
                     mechanics_.CaptureState(), hydraulics_.CaptureState(), bitRock_?.CaptureState(),
                     cuttings_?.CaptureState(), initialBottomAxialDisplacement_, mechanics_.Time);
             }
+        }
+
+        /// <summary>
+        /// Atomically captures the current state and returns an independent simulation that can be
+        /// advanced without changing this instance.
+        /// </summary>
+        public CoupledSimulation Fork() => CreateFork(CaptureCheckpoint());
+
+        /// <summary>
+        /// Creates an independent simulation from a previously captured checkpoint. Reusing one
+        /// checkpoint creates deterministic scenario branches from the same synchronization boundary.
+        /// </summary>
+        public static CoupledSimulation CreateFork(CoupledSimulationCheckpoint checkpoint)
+        {
+            ArgumentNullException.ThrowIfNull(checkpoint);
+            MechanicalSystem mechanics = new(checkpoint.MechanicalMesh, checkpoint.Specification.Mechanics);
+            HydraulicTransientSystem hydraulics = new(
+                checkpoint.Specification,
+                checkpoint.HydraulicGeometry,
+                CreateHydraulicSeed(checkpoint));
+            CoupledSimulation fork = new(
+                checkpoint.Specification,
+                mechanics,
+                hydraulics,
+                checkpoint.HydraulicGeometry,
+                checkpoint.CouplingOptions,
+                onBottomOptions: checkpoint.OnBottomOptions);
+            ValidationResult restored = fork.RestoreCheckpoint(checkpoint);
+            if (!restored.IsValid)
+            {
+                throw new InvalidOperationException(
+                    "The captured simulation checkpoint could not initialize a compatible fork: " +
+                    string.Join(" ", restored.Issues.Select(issue => $"{issue.Code}: {issue.Message}")));
+            }
+            return fork;
+        }
+
+        private static HydraulicSteadySnapshot CreateHydraulicSeed(CoupledSimulationCheckpoint checkpoint)
+        {
+            HydraulicTransientSnapshot source = checkpoint.HydraulicSnapshot;
+            int count = checkpoint.HydraulicGeometry.Cells.Count;
+            double[] faceDepth = new double[count + 1];
+            faceDepth[0] = checkpoint.HydraulicGeometry.Cells[0].StartMeasuredDepth;
+            for (int index = 0; index < count; index++)
+            {
+                faceDepth[index + 1] = checkpoint.HydraulicGeometry.Cells[index].EndMeasuredDepth;
+            }
+            double[] internalFacePressure = CellValuesToFaces(source.InternalCellPressure);
+            double[] annularFacePressure = CellValuesToFaces(source.AnnularCellPressure);
+            double flowRate = source.InternalFaceFlow.Count > 0 ? source.InternalFaceFlow[0] : 0.0;
+            return new HydraulicSteadySnapshot(
+                Array.AsReadOnly(faceDepth),
+                Array.AsReadOnly(internalFacePressure),
+                Array.AsReadOnly(annularFacePressure),
+                source.InternalCellDensity,
+                source.AnnularCellDensity,
+                Array.AsReadOnly(new double[count]),
+                Array.AsReadOnly(new double[count]),
+                source.OpenAnnularArea,
+                Array.AsReadOnly(new double[count]),
+                Array.AsReadOnly(new double[count]),
+                Array.AsReadOnly(Enumerable.Repeat(HydraulicFlowRegime.Static, count).ToArray()),
+                Array.AsReadOnly(Enumerable.Repeat(HydraulicFlowRegime.Static, count).ToArray()),
+                flowRate,
+                source.InletPressure,
+                source.InternalPressureAboveBit,
+                source.AnnularPressureAboveBit,
+                source.BitPressureDrop);
+        }
+
+        private static double[] CellValuesToFaces(IReadOnlyList<double> cellValues)
+        {
+            double[] faces = new double[cellValues.Count + 1];
+            faces[0] = cellValues[0];
+            for (int index = 1; index < cellValues.Count; index++)
+            {
+                faces[index] = 0.5 * (cellValues[index - 1] + cellValues[index]);
+            }
+            faces[^1] = cellValues[^1];
+            return faces;
         }
 
         /// <summary>

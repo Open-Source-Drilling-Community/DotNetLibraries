@@ -433,6 +433,136 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel.UnitTest
             Assert.That(result.Snapshot.Hydraulics.TotalFluidMass, Is.EqualTo(before.Hydraulics.TotalFluidMass));
         }
 
+        [Test]
+        public void ForkCopiesCompleteStateAndAdvancesIndependently()
+        {
+            ModelParts parts = CreateDrillingParts(includeCuttings: true);
+            CoupledSimulation live = new(
+                parts.Specification,
+                parts.Mechanics,
+                parts.Hydraulics,
+                parts.HydraulicGeometry,
+                new CouplingOptions(0.01, 0.001),
+                onBottomOptions: new OnBottomCouplingOptions(MaximumIterations: 60));
+            CoupledStepInputs initialInputs = new(0.0, 10.0, 0.0001, 101325.0);
+            CoupledStepResult initialized = live.Advance(0.01, initialInputs);
+            Assert.That(initialized.IsSuccess, Is.True, JoinIssues(initialized.Validation));
+
+            CoupledSimulation fork = live.Fork();
+            CoupledSnapshot liveAtFork = live.GetSnapshot();
+            CoupledSnapshot forkAtStart = fork.GetSnapshot();
+
+            AssertEquivalent(forkAtStart, liveAtFork);
+            Assert.That(fork.ActiveCalibration.Identity, Is.EqualTo(live.ActiveCalibration.Identity));
+
+            CoupledStepResult forkStep = fork.Advance(
+                0.01,
+                new CoupledStepInputs(0.0, 8.0, 0.00012, 101325.0));
+            Assert.That(forkStep.IsSuccess, Is.True, JoinIssues(forkStep.Validation));
+            AssertEquivalent(live.GetSnapshot(), liveAtFork);
+
+            CoupledSnapshot forkAfterStep = fork.GetSnapshot();
+            CoupledStepResult liveStep = live.Advance(0.01, initialInputs);
+            Assert.That(liveStep.IsSuccess, Is.True, JoinIssues(liveStep.Validation));
+            AssertEquivalent(fork.GetSnapshot(), forkAfterStep);
+        }
+
+        [Test]
+        public void ForksFromOneCheckpointProduceDeterministicBranches()
+        {
+            ModelParts parts = CreateParts(0.0);
+            CoupledSimulation live = new(
+                parts.Specification,
+                parts.Mechanics,
+                parts.Hydraulics,
+                parts.HydraulicGeometry,
+                new CouplingOptions(0.005));
+            CoupledStepResult initialized = live.Advance(
+                0.02,
+                new CoupledStepInputs(0.0, 0.0, 0.0001, 101325.0));
+            Assert.That(initialized.IsSuccess, Is.True, JoinIssues(initialized.Validation));
+            CoupledSimulationCheckpoint checkpoint = live.CaptureCheckpoint();
+
+            CoupledSimulation first = CoupledSimulation.CreateFork(checkpoint);
+            CoupledSimulation second = CoupledSimulation.CreateFork(checkpoint);
+            CoupledStepInputs inputs = new(0.01, 1.0, 0.00015, 101325.0);
+            CoupledStepResult firstResult = first.Advance(0.015, inputs);
+            CoupledStepResult secondResult = second.Advance(0.015, inputs);
+
+            Assert.That(firstResult.IsSuccess, Is.True, JoinIssues(firstResult.Validation));
+            Assert.That(secondResult.IsSuccess, Is.True, JoinIssues(secondResult.Validation));
+            AssertEquivalent(firstResult.Snapshot, secondResult.Snapshot);
+            Assert.That(live.GetSnapshot().Time, Is.EqualTo(checkpoint.Time));
+        }
+
+        [Test]
+        public void ForkWhileLiveSimulationAdvancesAlwaysCapturesSynchronizedState()
+        {
+            ModelParts parts = CreateParts(0.0);
+            CoupledSimulation live = new(
+                parts.Specification,
+                parts.Mechanics,
+                parts.Hydraulics,
+                parts.HydraulicGeometry,
+                new CouplingOptions(0.005));
+            CoupledStepInputs inputs = new(0.0, 0.0, 0.0001, 101325.0);
+            List<CoupledSimulation> forks = new();
+
+            Task advancing = Task.Run(() =>
+            {
+                for (int index = 0; index < 20; index++)
+                {
+                    CoupledStepResult result = live.Advance(0.005, inputs);
+                    Assert.That(result.IsSuccess, Is.True, JoinIssues(result.Validation));
+                }
+            });
+            Task forking = Task.Run(() =>
+            {
+                for (int index = 0; index < 10; index++)
+                {
+                    forks.Add(live.Fork());
+                }
+            });
+
+            Task.WaitAll(advancing, forking);
+
+            Assert.That(forks, Has.Count.EqualTo(10));
+            foreach (CoupledSimulation fork in forks)
+            {
+                CoupledSnapshot snapshot = fork.GetSnapshot();
+                Assert.That(snapshot.Mechanics.Time, Is.EqualTo(snapshot.Time).Within(1.0e-12));
+                Assert.That(snapshot.Hydraulics.Time, Is.EqualTo(snapshot.Time).Within(1.0e-12));
+                Assert.That(snapshot.Time, Is.InRange(0.0, live.GetSnapshot().Time));
+            }
+        }
+
+        private static void AssertEquivalent(CoupledSnapshot actual, CoupledSnapshot expected)
+        {
+            Assert.That(actual.Time, Is.EqualTo(expected.Time).Within(1.0e-12));
+            Assert.That(actual.Calibration, Is.EqualTo(expected.Calibration));
+            Assert.That(actual.Mechanics.AxialDisplacement, Is.EqualTo(expected.Mechanics.AxialDisplacement));
+            Assert.That(actual.Mechanics.AxialVelocity, Is.EqualTo(expected.Mechanics.AxialVelocity));
+            Assert.That(actual.Mechanics.AngularDisplacement, Is.EqualTo(expected.Mechanics.AngularDisplacement));
+            Assert.That(actual.Mechanics.AngularVelocity, Is.EqualTo(expected.Mechanics.AngularVelocity));
+            Assert.That(actual.Hydraulics.InternalCellPressure, Is.EqualTo(expected.Hydraulics.InternalCellPressure));
+            Assert.That(actual.Hydraulics.AnnularCellPressure, Is.EqualTo(expected.Hydraulics.AnnularCellPressure));
+            Assert.That(actual.Hydraulics.InternalFaceFlow, Is.EqualTo(expected.Hydraulics.InternalFaceFlow));
+            Assert.That(actual.Hydraulics.AnnularFaceFlow, Is.EqualTo(expected.Hydraulics.AnnularFaceFlow));
+            Assert.That(actual.Hydraulics.TotalFluidMass, Is.EqualTo(expected.Hydraulics.TotalFluidMass));
+            Assert.That(actual.BitRock, Is.EqualTo(expected.BitRock));
+            Assert.That(actual.Cuttings?.Time, Is.EqualTo(expected.Cuttings?.Time));
+            Assert.That(actual.Cuttings?.CellMeasuredDepth, Is.EqualTo(expected.Cuttings?.CellMeasuredDepth));
+            Assert.That(actual.Cuttings?.SuspendedVolumeFraction,
+                Is.EqualTo(expected.Cuttings?.SuspendedVolumeFraction));
+            Assert.That(actual.Cuttings?.SuspendedSolidArea, Is.EqualTo(expected.Cuttings?.SuspendedSolidArea));
+            Assert.That(actual.Cuttings?.DepositedBedArea, Is.EqualTo(expected.Cuttings?.DepositedBedArea));
+            Assert.That(actual.Cuttings?.CumulativeGeneratedVolume,
+                Is.EqualTo(expected.Cuttings?.CumulativeGeneratedVolume));
+            Assert.That(actual.Cuttings?.CumulativeOutletVolume,
+                Is.EqualTo(expected.Cuttings?.CumulativeOutletVolume));
+            Assert.That(actual.Cuttings?.SolidVolumeResidual, Is.EqualTo(expected.Cuttings?.SolidVolumeResidual));
+        }
+
         private static ModelParts CreateParts(
             double inclination,
             AnnularPressureLossModel annularPressureLossModel = AnnularPressureLossModel.ResultantConcentric,
