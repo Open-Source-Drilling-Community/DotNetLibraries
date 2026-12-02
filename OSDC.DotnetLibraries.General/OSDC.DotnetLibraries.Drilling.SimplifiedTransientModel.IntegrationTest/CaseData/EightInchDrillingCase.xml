@@ -1,0 +1,130 @@
+<?xml version="1.0" encoding="utf-8"?>
+<SimplifiedTransientCase name="Anonymized 8.5-inch drilling example" source="Anonymized engineering dataset">
+  <!-- All numeric values in this compact test case are canonical SI. -->
+  <Initialization>
+    <BlockPosition>10</BlockPosition>
+    <TopOfStringElevation>28</TopOfStringElevation>
+    <BitDepth>4800</BitDepth>
+    <BottomHoleDepth>4801</BottomHoleDepth>
+  </Initialization>
+  <DefaultBoundaries>
+    <TopAxialVelocity>0</TopAxialVelocity>
+    <TopAngularVelocity>0</TopAngularVelocity>
+    <InletVolumetricFlowRate>0</InletVolumetricFlowRate>
+    <AnnularOutletPressure>101325</AnnularOutletPressure>
+  </DefaultBoundaries>
+  <Fluid>
+    <ReferenceDensity>1560</ReferenceDensity>
+    <ReferencePressure>101325</ReferencePressure>
+    <ReferenceTemperature>313.15</ReferenceTemperature>
+    <Pvt a="1716.4959665" b="-0.5" c="7.8e-7" d="0" e="0" f="0" />
+    <PowerLaw consistency="0.105586651107578" flowIndex="0.761617721289277" minimumShearRate="0.01" herschelBulkleyYieldStress="5" />
+  </Fluid>
+  <BitRock>
+    <Diameter>0.2159</Diameter>
+    <PressureLossCoefficient>2226829.74408177</PressureLossCoefficient>
+    <CuttingsDensity>2400</CuttingsDensity>
+    <FormationStrength>50000000</FormationStrength>
+  </BitRock>
+  <!-- No separate tool restriction was specified for this simulator example. -->
+  <BhaRestriction pressureLossCoefficient="0" playbackPolicy="Fixed" />
+  <InitialCuttings suspendedVolumeFraction="0" depositedBedAreaFraction="0" />
+  <!-- Source FloatSub spans 4.33-6.08 m above the bit; the reduced model lumps it into the bit boundary. -->
+  <FloatValve distanceAboveBit="5.205" pressureTolerance="100" />
+  <DrillString youngModulus="210000000000" poissonRatio="0.30">
+    <!-- The active 4,810 m is the lower part of the source inventory, aggregated into three long sections. -->
+    <Section start="0" end="2253.89" od="0.149225" id="0.13096875" massPerLength="38.3"
+             toolJointOd="0.1778" toolJointId="0.13096875" toolJointLength="0.635"
+             averageJointLength="10" hydraulicEccentricity="1" />
+    <Section start="2253.89" end="4602.69" od="0.127" id="0.10874375" massPerLength="34.6"
+             toolJointOd="0.168275" toolJointId="0.0889" toolJointLength="0.635"
+             averageJointLength="10" hydraulicEccentricity="1" />
+    <Section start="4602.69" end="4810" od="0.17145" id="0.0762" massPerLength="81.7083112247359" />
+  </DrillString>
+  <Wellbore>
+    <Section start="0" end="28.4" diameter="0.346075" roughness="1.5e-5" />
+    <Section start="28.4" end="742.4" diameter="0.4826" roughness="1.5e-5" />
+    <Section start="742.4" end="1691.24" diameter="0.3175" roughness="1.5e-5" />
+    <Section start="1691.24" end="1982.56" diameter="0.3159125" roughness="1.5e-5" />
+    <Section start="1982.56" end="2482.43" diameter="0.2460625" roughness="1.5e-5" />
+    <Section start="2482.43" end="3881" diameter="0.2206625" roughness="1.5e-5" />
+    <Section start="3881" end="4801" diameter="0.2159" roughness="1.5e-5" />
+  </Wellbore>
+  <Trajectory sourceStationCount="130" resampledInterval="100">
+    <Station md="0" inclination="0" azimuth="0" />
+    <Station md="100" inclination="0" azimuth="0" />
+    <Station md="200" inclination="0" azimuth="0" />
+    <Station md="300" inclination="0.004537856055185257" azimuth="5.703037863816671" />
+    <Station md="400" inclination="0.05654866776461628" azimuth="4.6708501441872246" />
+    <Station md="500" inclination="0.17278759594743862" azimuth="4.576253298729132" />
+    <Station md="600" inclination="0.25097834643678457" azimuth="4.401720373529699" />
+    <Station md="700" inclination="0.28728119487826664" azimuth="4.413065013667662" />
+    <Station md="800" inclination="0.36165382443719113" azimuth="4.520871215858683" />
+    <Station md="900" inclination="0.45410487306462216" azimuth="4.729608143370829" />
+    <Station md="1000" inclination="0.5733928392268463" azimuth="4.984187725327911" />
+    <Station md="1100" inclination="0.6144736611325018" azimuth="4.916454809072368" />
+    <Station md="1200" inclination="0.6098034962363854" azimuth="4.880351468170885" />
+    <Station md="1300" inclination="0.6220329380600866" azimuth="4.876809829000671" />
+    <Station md="1400" inclination="0.647546734341625" azimuth="4.883158502407195" />
+    <Station md="1500" inclination="0.6597657528128578" azimuth="4.879574671270899" />
+    <Station md="1600" inclination="0.6821716344156058" azimuth="4.865327092193302" />
+    <Station md="1700" inclination="0.6831934879136796" azimuth="4.837602511948802" />
+    <Station md="1800" inclination="0.6993149136630493" azimuth="4.827764873344284" />
+    <Station md="1900" inclination="0.7007633064289883" azimuth="4.830098280403551" />
+    <Station md="2000" inclination="0.7027639763042545" azimuth="4.821503531784781" />
+    <Station md="2100" inclination="0.7631637633586271" azimuth="4.837223807165749" />
+    <Station md="2200" inclination="0.8500490239803192" azimuth="4.8608398018695445" />
+    <Station md="2300" inclination="0.8485245407805181" azimuth="4.85617683997946" />
+    <Station md="2400" inclination="0.850208056288171" azimuth="4.855195698292315" />
+    <Station md="2500" inclination="0.8645592193101058" azimuth="4.838260173222575" />
+    <Station md="2600" inclination="1.029380648415822" azimuth="4.8708163950976635" />
+    <Station md="2700" inclination="1.244490660672819" azimuth="4.880889611356918" />
+    <Station md="2800" inclination="1.407963705048352" azimuth="4.867723283812184" />
+    <Station md="2900" inclination="1.419209982987921" azimuth="4.805033576112458" />
+    <Station md="3000" inclination="1.418044748934083" azimuth="4.793486201452227" />
+    <Station md="3100" inclination="1.413571250011074" azimuth="4.790756687867641" />
+    <Station md="3200" inclination="1.4180009037049044" azimuth="4.813752751195238" />
+    <Station md="3300" inclination="1.4177561417140947" azimuth="4.819055587309152" />
+    <Station md="3400" inclination="1.4169032921144884" azimuth="4.81562758397142" />
+    <Station md="3500" inclination="1.418717468172058" azimuth="4.8368893355591345" />
+    <Station md="3600" inclination="1.4176979087538155" azimuth="4.848416214397405" />
+    <Station md="3700" inclination="1.4167597483883112" azimuth="4.840890846419207" />
+    <Station md="3800" inclination="1.4058926797395124" azimuth="4.826584051212916" />
+    <Station md="3900" inclination="1.4236650708517744" azimuth="4.856727709524621" />
+    <Station md="4000" inclination="1.429424657383356" azimuth="5.027420910369666" />
+    <Station md="4100" inclination="1.4112732331626148" azimuth="4.92165395769881" />
+    <Station md="4200" inclination="1.4058627124814325" azimuth="4.879416989800547" />
+    <Station md="4300" inclination="1.4058627124814325" azimuth="4.879416989800547" />
+    <Station md="4400" inclination="1.4058627124814325" azimuth="4.879416989800547" />
+    <Station md="4500" inclination="1.3130111962753341" azimuth="4.879416989800547" />
+    <Station md="4600" inclination="1.1384782710759012" azimuth="4.879416989800547" />
+    <Station md="4700" inclination="0.9639453458764682" azimuth="4.879416989800547" />
+    <Station md="4800" inclination="0.7894124206770352" azimuth="4.879242456875348" />
+    <Station md="4801" inclination="0.7876670914250409" azimuth="4.879242456875348" />
+    <Station md="4810" inclination="0.7876670914250409" azimuth="4.879242456875348" />
+  </Trajectory>
+  <TemperatureProfiles source="source geothermal data plus fixed circulating-profile assumptions">
+    <Point md="0" internal="313.15" annular="293.15" />
+    <Point md="1000" internal="305" annular="305" />
+    <Point md="2000" internal="320" annular="323" />
+    <Point md="3000" internal="340" annular="345" />
+    <Point md="4000" internal="350" annular="355" />
+    <Point md="4801" internal="355" annular="360" />
+    <Point md="4810" internal="355" annular="360" />
+  </TemperatureProfiles>
+  <Assumptions>
+    <Assumption>The XML hook position of 10 m is used as block position; bit depth is 4800 m and TD 4801 m is used as bottom-hole depth.</Assumption>
+    <Assumption>The source trajectory has 130 stations and is linearly resampled every 100 m for the reduced model.</Assumption>
+    <Assumption>The source 4810 m string is taken from the lower portion of the 7557.92 m inventory and aggregated into three constant-property sections. The initial 28 m top-of-string elevation prepends 18 m using the current uppermost-section properties.</Assumption>
+    <Assumption>Missing steel properties use Young's modulus 210 GPa and Poisson ratio 0.30; BHA distributed mass is the length-weighted source value.</Assumption>
+    <Assumption>The XML six-parameter density fields are NaN. The PVT fallback honors 1560 kg/m3 at 101325 Pa and 313.15 K, uses a 2 GPa bulk modulus and a -0.5 kg/(m3 K) temperature coefficient.</Assumption>
+    <Assumption>Power-law K and n are fitted from the active fluid report's 300 and 600 rpm readings at 323.15 K and atmospheric pressure.</Assumption>
+    <Assumption>The optional Herschel-Bulkley integration case uses a configurable 5 Pa yield stress because the source report does not uniquely identify one.</Assumption>
+    <Assumption>The bit pressure-loss coefficient is derived from seven 9.525 mm nozzles with discharge coefficient 0.95.</Assumption>
+    <Assumption>The source FloatSub spans 4.33-6.08 m above the bit. Its 5.205 m midpoint distance is retained as provenance, but the reduced model lumps the passive valve into the bit boundary with a 100 Pa pressure-equivalence tolerance.</Assumption>
+    <Assumption>Formation strength (50 MPa), bit efficiency (0.35), axial/torsional modal damping ratios (0.02), common Coulomb friction (0.20), tanh regularization speeds (0.10 m/s), and zero initial cuttings fields are configurable defaults because the XML does not supply them.</Assumption>
+    <Assumption>The constant 50 MPa formation-strength input is extended from surface through the active-string drillable depth, including connected stands; ending it at the initial 4801 m bottom-hole depth would invalidate the first drilling increment.</Assumption>
+    <Assumption>The final trajectory tangent and the final prescribed internal/annular temperatures are held constant beyond 4801 m through the active-string drillable depth, including connected stands.</Assumption>
+    <Assumption>The two repeating drill-pipe sections retain their source 10 m average joint length and 0.635 m connection length. Tool-joint OD and ID are used for contact radius, adjusted rotational inertia, and homogenized Enfis annular pressure loss; the local tool-joint is assumed fully eccentric.</Assumption>
+  </Assumptions>
+</SimplifiedTransientCase>

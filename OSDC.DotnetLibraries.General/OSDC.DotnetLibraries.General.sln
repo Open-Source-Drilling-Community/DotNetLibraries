@@ -102,6 +102,12 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "OSDC.DotnetLibraries.Genera
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "OSDC.DotnetLibraries.General.ResourceClassification.UnitTest", "OSDC.DotnetLibraries.General.ResourceClassification.UnitTest\OSDC.DotnetLibraries.General.ResourceClassification.UnitTest.csproj", "{9853B672-1D96-45D9-8281-2891D8A289E6}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel", "OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel\OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel.csproj", "{EDE73FC9-C54D-4F73-A9F5-8F936CCDF975}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel.UnitTest", "OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel.UnitTest\OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel.UnitTest.csproj", "{45F03127-9BE5-4E8D-BCFB-A292CAE0EE2E}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel.IntegrationTest", "OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel.IntegrationTest\OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel.IntegrationTest.csproj", "{E1E565EF-2F4A-4C66-8939-6C956E59B683}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -280,6 +286,18 @@ Global
 		{AE0F2A7B-9B2F-45CC-85EB-081D9561920D}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{AE0F2A7B-9B2F-45CC-85EB-081D9561920D}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{AE0F2A7B-9B2F-45CC-85EB-081D9561920D}.Release|Any CPU.Build.0 = Release|Any CPU
+		{EDE73FC9-C54D-4F73-A9F5-8F936CCDF975}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{EDE73FC9-C54D-4F73-A9F5-8F936CCDF975}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{EDE73FC9-C54D-4F73-A9F5-8F936CCDF975}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{EDE73FC9-C54D-4F73-A9F5-8F936CCDF975}.Release|Any CPU.Build.0 = Release|Any CPU
+		{45F03127-9BE5-4E8D-BCFB-A292CAE0EE2E}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{45F03127-9BE5-4E8D-BCFB-A292CAE0EE2E}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{45F03127-9BE5-4E8D-BCFB-A292CAE0EE2E}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{45F03127-9BE5-4E8D-BCFB-A292CAE0EE2E}.Release|Any CPU.Build.0 = Release|Any CPU
+		{E1E565EF-2F4A-4C66-8939-6C956E59B683}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{E1E565EF-2F4A-4C66-8939-6C956E59B683}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{E1E565EF-2F4A-4C66-8939-6C956E59B683}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{E1E565EF-2F4A-4C66-8939-6C956E59B683}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

@@ -1,0 +1,615 @@
+namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel.UnitTest
+{
+    [TestFixture]
+    public class CouplingTests
+    {
+        [Test]
+        public void RigidMechanicalMotionMapsExactlyToHydraulicCells()
+        {
+            ModelParts parts = CreateParts(0.0);
+            double[] axial = Enumerable.Repeat(0.03, parts.MechanicalMesh.NodeCount).ToArray();
+            double[] angular = Enumerable.Repeat(2.0, parts.MechanicalMesh.NodeCount).ToArray();
+            MechanicalSystem mechanics = new(
+                parts.MechanicalMesh,
+                parts.Specification.Mechanics,
+                new MechanicalInitialState(AxialVelocity: axial, AngularVelocity: angular));
+
+            HydraulicWallMotion motion = CouplingMapper.MapWallMotion(
+                parts.Specification,
+                parts.MechanicalMesh,
+                mechanics.GetSnapshot(),
+                parts.HydraulicGeometry);
+
+            Assert.That(motion.AxialVelocity, Is.All.EqualTo(0.03).Within(1.0e-12));
+            Assert.That(motion.AngularVelocity, Is.All.EqualTo(2.0).Within(1.0e-12));
+        }
+
+        [Test]
+        public void SideForceEccentricityIsConcentricWhenVerticalAndCappedByToolJointWhenDeviated()
+        {
+            ModelParts vertical = CreateParts(
+                0.0,
+                AnnularPressureLossModel.ThesisEccentricRotationClinging,
+                includeToolJoint: true);
+            ModelParts deviated = CreateParts(
+                System.Math.PI / 4.0,
+                AnnularPressureLossModel.ThesisEccentricRotationClinging,
+                includeToolJoint: true);
+
+            HydraulicWallMotion verticalMotion = CouplingMapper.MapWallMotion(
+                vertical.Specification,
+                vertical.MechanicalMesh,
+                vertical.Mechanics.GetSnapshot(),
+                vertical.HydraulicGeometry,
+                vertical.Hydraulics.GetSnapshot());
+            HydraulicWallMotion deviatedMotion = CouplingMapper.MapWallMotion(
+                deviated.Specification,
+                deviated.MechanicalMesh,
+                deviated.Mechanics.GetSnapshot(),
+                deviated.HydraulicGeometry,
+                deviated.Hydraulics.GetSnapshot());
+
+            double expectedCap = (0.216 - 0.168275) / (0.216 - 0.127);
+            Assert.That(verticalMotion.Eccentricity, Is.All.EqualTo(0.0).Within(1.0e-12));
+            Assert.That(deviatedMotion.Eccentricity,
+                Is.All.EqualTo(expectedCap).Within(1.0e-12));
+        }
+
+        [Test]
+        public void VerticalTrajectoryProducesNoContactNormalLoad()
+        {
+            ModelParts parts = CreateParts(0.0);
+
+            MechanicalCouplingLoads loads = CouplingMapper.BuildMechanicalLoads(
+                parts.Specification,
+                parts.MechanicalMesh,
+                parts.Mechanics.GetSnapshot(),
+                parts.HydraulicGeometry,
+                parts.Hydraulics.GetSnapshot(),
+                101325.0);
+
+            Assert.That(loads.ContactNormalForces, Is.All.EqualTo(0.0).Within(1.0e-10));
+            Assert.That(loads.ExternalAxialForces.All(double.IsFinite), Is.True);
+            Assert.That(loads.ExternalAxialForces.Sum(), Is.Not.Zero);
+        }
+
+        [Test]
+        public void DeviatedTrajectoryProducesPositiveContactNormalLoad()
+        {
+            ModelParts parts = CreateParts(System.Math.PI / 4.0);
+
+            MechanicalCouplingLoads loads = CouplingMapper.BuildMechanicalLoads(
+                parts.Specification,
+                parts.MechanicalMesh,
+                parts.Mechanics.GetSnapshot(),
+                parts.HydraulicGeometry,
+                parts.Hydraulics.GetSnapshot(),
+                101325.0);
+
+            Assert.That(loads.ContactNormalForces.Sum(), Is.GreaterThan(0.0));
+            Assert.That(loads.ContactNormalForces.All(value => value >= 0.0), Is.True);
+        }
+
+        [Test]
+        public void DryInternalStringDoesNotApplyComputationalMudPressureToMechanics()
+        {
+            ModelParts parts = CreateParts(System.Math.PI / 4.0);
+            HydraulicTransientSnapshot reference = parts.Hydraulics.GetSnapshot();
+            HydraulicTransientSnapshot dry = reference with
+            {
+                InletPressure = 20.0e6,
+                InternalPressureAboveBit = 25.0e6,
+                InternalCellPressure = Array.AsReadOnly(
+                    Enumerable.Repeat(22.0e6, reference.InternalCellPressure.Count).ToArray()),
+                InternalCellDensity = Array.AsReadOnly(
+                    Enumerable.Repeat(1500.0, reference.InternalCellDensity.Count).ToArray()),
+                InternalLiquidLevelDepth = parts.HydraulicGeometry.ActiveLength
+            };
+            HydraulicTransientSnapshot atmosphericDry = dry with
+            {
+                InletPressure = 101325.0,
+                InternalPressureAboveBit = 101325.0,
+                InternalCellPressure = Array.AsReadOnly(
+                    Enumerable.Repeat(101325.0, reference.InternalCellPressure.Count).ToArray()),
+                InternalCellDensity = Array.AsReadOnly(
+                    new double[reference.InternalCellDensity.Count])
+            };
+
+            MechanicalCouplingLoads highComputationalPressure = CouplingMapper.BuildMechanicalLoads(
+                parts.Specification, parts.MechanicalMesh, parts.Mechanics.GetSnapshot(),
+                parts.HydraulicGeometry, dry, 101325.0);
+            MechanicalCouplingLoads atmospheric = CouplingMapper.BuildMechanicalLoads(
+                parts.Specification, parts.MechanicalMesh, parts.Mechanics.GetSnapshot(),
+                parts.HydraulicGeometry, atmosphericDry, 101325.0);
+
+            Assert.That(highComputationalPressure.ExternalAxialForces,
+                Is.EqualTo(atmospheric.ExternalAxialForces).Within(1.0e-8));
+            Assert.That(highComputationalPressure.ContactNormalForces,
+                Is.EqualTo(atmospheric.ContactNormalForces).Within(1.0e-8));
+        }
+
+        [Test]
+        public void FullColumnTolerancePreservesTheInternalPressureEndLoad()
+        {
+            const double outletPressure = 101325.0;
+            const double inletPressure = 20.0e6;
+            ModelParts parts = CreateParts(0.0);
+            double topDepth = parts.HydraulicGeometry.ActiveLength - parts.Specification.Initialization.ActiveStringLength;
+            HydraulicTransientSnapshot full = parts.Hydraulics.GetSnapshot() with
+            {
+                InletPressure = inletPressure,
+                InternalLiquidLevelDepth = topDepth
+            };
+            MechanicalSnapshot mechanics = parts.Mechanics.GetSnapshot();
+            MechanicalCouplingLoads BuildLoads(HydraulicTransientSnapshot snapshot) =>
+                CouplingMapper.BuildMechanicalLoads(parts.Specification, parts.MechanicalMesh, mechanics,
+                    parts.HydraulicGeometry, snapshot, outletPressure);
+            MechanicalCouplingLoads fullLoads = BuildLoads(full);
+            MechanicalCouplingLoads dryInletLoads = BuildLoads(full with { InternalLiquidLevelDepth = topDepth + 0.251 });
+            double bore = parts.MechanicalMesh.Elements[0].InsideDiameter;
+            double inletEndLoad = (inletPressure - outletPressure) * System.Math.PI * bore * bore / 4.0;
+
+            Assert.That(fullLoads.ExternalAxialForces[0] - dryInletLoads.ExternalAxialForces[0],
+                Is.EqualTo(-inletEndLoad).Within(1.0e-8));
+            Assert.That(fullLoads.ExternalAxialForces.Skip(1),
+                Is.EqualTo(dryInletLoads.ExternalAxialForces.Skip(1)).Within(1.0e-8));
+            MechanicalCouplingLoads nearFull = BuildLoads(full with { InternalLiquidLevelDepth = topDepth + 0.25 });
+            Assert.That(nearFull.ExternalAxialForces, Is.EqualTo(fullLoads.ExternalAxialForces).Within(1.0e-8));
+            Assert.That(nearFull.ContactNormalForces, Is.EqualTo(fullLoads.ContactNormalForces).Within(1.0e-8));
+        }
+
+        [Test]
+        public void FillingClosedStringAddsContainedMudWeightToAxialLoad()
+        {
+            ModelParts parts = CreateParts(0.0);
+            HydraulicTransientSnapshot wet = parts.Hydraulics.GetSnapshot();
+            HydraulicTransientSnapshot dry = wet with
+            {
+                InletPressure = 101325.0,
+                InternalPressureAboveBit = 101325.0,
+                InternalCellPressure = Array.AsReadOnly(
+                    Enumerable.Repeat(101325.0, wet.InternalCellPressure.Count).ToArray()),
+                InternalCellDensity = Array.AsReadOnly(new double[wet.InternalCellDensity.Count]),
+                InternalLiquidLevelDepth = parts.HydraulicGeometry.ActiveLength
+            };
+
+            MechanicalCouplingLoads wetLoads = CouplingMapper.BuildMechanicalLoads(
+                parts.Specification, parts.MechanicalMesh, parts.Mechanics.GetSnapshot(),
+                parts.HydraulicGeometry, wet, 101325.0);
+            MechanicalCouplingLoads dryLoads = CouplingMapper.BuildMechanicalLoads(
+                parts.Specification, parts.MechanicalMesh, parts.Mechanics.GetSnapshot(),
+                parts.HydraulicGeometry, dry, 101325.0);
+
+            Assert.That(wetLoads.ExternalAxialForces.Sum(),
+                Is.GreaterThan(dryLoads.ExternalAxialForces.Sum()));
+        }
+
+        [Test]
+        public void CoupledAdvanceKeepsSolverTimesSynchronized()
+        {
+            ModelParts parts = CreateParts(0.0);
+            CoupledSimulation simulation = new(
+                parts.Specification,
+                parts.Mechanics,
+                parts.Hydraulics,
+                parts.HydraulicGeometry,
+                new CouplingOptions(0.005));
+
+            CoupledStepResult result = simulation.Advance(
+                0.02,
+                new CoupledStepInputs(0.0, 0.0, 0.0001, 101325.0));
+
+            Assert.That(result.IsSuccess, Is.True, JoinIssues(result.Validation));
+            Assert.That(result.MechanicalSubsteps, Is.EqualTo(4));
+            Assert.That(result.HydraulicSubsteps, Is.GreaterThan(1));
+            Assert.That(result.Snapshot.Time, Is.EqualTo(0.02).Within(1.0e-12));
+            Assert.That(result.Snapshot.Mechanics.Time, Is.EqualTo(result.Snapshot.Hydraulics.Time).Within(1.0e-12));
+            Assert.That(result.Snapshot.Hydraulics.MassResidual, Is.Zero.Within(1.0e-8));
+        }
+
+        [Test]
+        public void RebaseTimePreservesDistributedStateAndRestartsConservationAccounts()
+        {
+            ModelParts parts = CreateDrillingParts(includeCuttings: true);
+            CoupledSimulation simulation = new(
+                parts.Specification,
+                parts.Mechanics,
+                parts.Hydraulics,
+                parts.HydraulicGeometry,
+                new CouplingOptions(0.01));
+            CoupledStepResult advanced = simulation.Advance(
+                0.01,
+                new CoupledStepInputs(0.0, 0.0, 0.0001, 101325.0));
+            Assert.That(advanced.IsSuccess, Is.True, JoinIssues(advanced.Validation));
+            CoupledSnapshot before = advanced.Snapshot;
+
+            CoupledSnapshot rebased = simulation.RebaseTime();
+
+            Assert.That(rebased.Time, Is.Zero);
+            Assert.That(rebased.Mechanics.Time, Is.Zero);
+            Assert.That(rebased.Hydraulics.Time, Is.Zero);
+            Assert.That(rebased.BitRock!.Time, Is.Zero);
+            Assert.That(rebased.Cuttings!.Time, Is.Zero);
+            Assert.That(rebased.Mechanics.AxialDisplacement, Is.EqualTo(before.Mechanics.AxialDisplacement));
+            Assert.That(rebased.Mechanics.AngularDisplacement, Is.EqualTo(before.Mechanics.AngularDisplacement));
+            Assert.That(rebased.Hydraulics.InternalCellPressure, Is.EqualTo(before.Hydraulics.InternalCellPressure));
+            Assert.That(rebased.Hydraulics.AnnularCellPressure, Is.EqualTo(before.Hydraulics.AnnularCellPressure));
+            Assert.That(rebased.Cuttings.SuspendedVolumeFraction, Is.EqualTo(before.Cuttings!.SuspendedVolumeFraction));
+            Assert.That(rebased.Cuttings.DepositedBedArea, Is.EqualTo(before.Cuttings.DepositedBedArea));
+            Assert.That(rebased.Hydraulics.CumulativeBoundaryMass, Is.Zero);
+            Assert.That(rebased.Hydraulics.MassResidual, Is.Zero.Within(1.0e-12));
+            Assert.That(rebased.Cuttings.CumulativeGeneratedVolume, Is.Zero);
+            Assert.That(rebased.Cuttings.CumulativeOutletVolume, Is.Zero);
+            Assert.That(rebased.Cuttings.SolidVolumeResidual, Is.Zero.Within(1.0e-12));
+        }
+
+        [Test]
+        public void CoupledSimulationSelectsConfiguredDetournayModel()
+        {
+            ModelParts parts = CreateDrillingParts(useDetournay: true);
+
+            CoupledSimulation simulation = new(
+                parts.Specification,
+                parts.Mechanics,
+                parts.Hydraulics,
+                parts.HydraulicGeometry,
+                new CouplingOptions(0.01));
+
+            Assert.That(parts.Specification.ConfiguredBitRockModelKind,
+                Is.EqualTo(BitRockModelKind.DetournayStribeck));
+            Assert.That(simulation.GetSnapshot().BitRock, Is.Not.Null);
+            Assert.That(simulation.GetSnapshot().BitRock!.ModelKind,
+                Is.EqualTo(BitRockModelKind.DetournayStribeck));
+        }
+
+        [Test]
+        public void HydraulicRejectionRollsBackCompletedMechanicalSubsteps()
+        {
+            ModelParts parts = CreateParts(0.0);
+            CoupledSimulation simulation = new(
+                parts.Specification,
+                parts.Mechanics,
+                parts.Hydraulics,
+                parts.HydraulicGeometry,
+                new CouplingOptions(0.005));
+            CoupledSnapshot before = simulation.GetSnapshot();
+            double[] bed = parts.HydraulicGeometry.Cells
+                .Select(cell => 0.99 * cell.GeometricAnnularArea)
+                .ToArray();
+
+            CoupledStepResult result = simulation.Advance(
+                0.02,
+                new CoupledStepInputs(0.01, 1.0, 0.0001, 101325.0, bed));
+
+            Assert.That(result.IsSuccess, Is.False);
+            Assert.That(result.Validation.Issues.Any(issue => issue.Code == "HYDRAULIC_PACK_OFF"), Is.True);
+            Assert.That(result.Snapshot.Time, Is.EqualTo(before.Time));
+            Assert.That(result.Snapshot.Mechanics.AxialDisplacement, Is.EqualTo(before.Mechanics.AxialDisplacement));
+            Assert.That(result.Snapshot.Mechanics.AngularDisplacement, Is.EqualTo(before.Mechanics.AngularDisplacement));
+            Assert.That(result.Snapshot.Hydraulics.TotalFluidMass, Is.EqualTo(before.Hydraulics.TotalFluidMass));
+        }
+
+        [Test]
+        public void OnBottomAdvanceGrowsHydraulicDomainAndSynchronizesAllModels()
+        {
+            ModelParts parts = CreateDrillingParts();
+            CoupledSimulation simulation = new(
+                parts.Specification,
+                parts.Mechanics,
+                parts.Hydraulics,
+                parts.HydraulicGeometry,
+                new CouplingOptions(0.01),
+                new BitRockInteraction(parts.Specification.BitRock!, 100.0, 100.0),
+                onBottomOptions: new OnBottomCouplingOptions(MaximumIterations: 60));
+            double initialMass = simulation.GetSnapshot().Hydraulics.TotalFluidMass;
+
+            CoupledStepResult result = simulation.Advance(
+                0.01,
+                new CoupledStepInputs(0.0, 10.0, 0.0001, 101325.0));
+
+            Assert.That(result.IsSuccess, Is.True, JoinIssues(result.Validation));
+            Assert.That(result.BitIterations, Is.GreaterThan(0));
+            Assert.That(result.Snapshot.BitRock, Is.Not.Null);
+            Assert.That(result.Snapshot.BitRock!.RateOfPenetration, Is.GreaterThan(0.0));
+            Assert.That(result.Snapshot.BitRock.Time, Is.EqualTo(0.01).Within(1.0e-12));
+            Assert.That(result.Snapshot.Mechanics.Time, Is.EqualTo(0.01).Within(1.0e-12));
+            Assert.That(result.Snapshot.Hydraulics.Time, Is.EqualTo(0.01).Within(1.0e-12));
+            Assert.That(result.Snapshot.Hydraulics.ActiveLength, Is.GreaterThan(100.0));
+            Assert.That(result.Snapshot.Hydraulics.TotalFluidMass -
+                result.Snapshot.Hydraulics.CumulativeBoundaryMass,
+                Is.EqualTo(initialMass).Within(1.0e-8));
+            Assert.That(result.Snapshot.Hydraulics.MassResidual, Is.Zero.Within(1.0e-8));
+        }
+
+        [Test]
+        public void OnBottomAdvanceRemapsAndAdvancesCuttingsWithHydraulicDomain()
+        {
+            ModelParts parts = CreateDrillingParts(includeCuttings: true);
+            CoupledSimulation simulation = new(
+                parts.Specification,
+                parts.Mechanics,
+                parts.Hydraulics,
+                parts.HydraulicGeometry,
+                new CouplingOptions(0.01),
+                new BitRockInteraction(parts.Specification.BitRock!, 100.0, 100.0),
+                onBottomOptions: new OnBottomCouplingOptions(MaximumIterations: 60));
+            CoupledSnapshot before = simulation.GetSnapshot();
+
+            CoupledStepResult result = simulation.Advance(
+                0.01,
+                new CoupledStepInputs(0.0, 10.0, 0.0001, 101325.0));
+
+            Assert.That(result.IsSuccess, Is.True, JoinIssues(result.Validation));
+            Assert.That(result.CuttingsSubsteps, Is.GreaterThan(0));
+            Assert.That(result.Snapshot.Cuttings, Is.Not.Null);
+            Assert.That(result.Snapshot.Cuttings!.Time, Is.EqualTo(result.Snapshot.Time).Within(1.0e-12));
+            Assert.That(result.Snapshot.Cuttings.CellMeasuredDepth.Count,
+                Is.EqualTo(result.Snapshot.Hydraulics.CellMeasuredDepth.Count));
+            Assert.That(result.Snapshot.Cuttings.CellMeasuredDepth[^1],
+                Is.EqualTo(result.Snapshot.Hydraulics.CellMeasuredDepth[^1]).Within(1.0e-12));
+            Assert.That(result.Snapshot.Cuttings.CumulativeGeneratedVolume, Is.GreaterThan(0.0));
+            Assert.That(result.Snapshot.Cuttings.TotalSuspendedVolume +
+                result.Snapshot.Cuttings.TotalDepositedVolume,
+                Is.GreaterThan(before.Cuttings!.TotalSuspendedVolume + before.Cuttings.TotalDepositedVolume));
+            Assert.That(result.Snapshot.Cuttings.SolidVolumeResidual, Is.Zero.Within(1.0e-12));
+            Assert.That(result.Snapshot.Hydraulics.SuspendedVolumeFraction,
+                Is.EqualTo(result.Snapshot.Cuttings.SuspendedVolumeFraction));
+            Assert.That(result.Snapshot.Hydraulics.AnnularMixtureDensity, Is.Not.Null);
+            Assert.That(result.Snapshot.Hydraulics.AnnularMixtureDensity!.Zip(
+                result.Snapshot.Hydraulics.AnnularCellDensity,
+                (mixture, fluid) => mixture >= fluid).All(value => value), Is.True);
+            Assert.That(result.Snapshot.Hydraulics.AnnularMixtureDensity.Zip(
+                result.Snapshot.Hydraulics.AnnularCellDensity,
+                (mixture, fluid) => mixture > fluid).Any(value => value), Is.True);
+        }
+
+        [Test]
+        public void CuttingsRejectionRollsBackAllCoupledStatesAndGeometry()
+        {
+            ModelParts parts = CreateDrillingParts(includeCuttings: true, cuttingsGenerationFactor: 1.0e12);
+            CoupledSimulation simulation = new(
+                parts.Specification,
+                parts.Mechanics,
+                parts.Hydraulics,
+                parts.HydraulicGeometry,
+                new CouplingOptions(0.01),
+                new BitRockInteraction(parts.Specification.BitRock!, 100.0, 100.0),
+                onBottomOptions: new OnBottomCouplingOptions(MaximumIterations: 60));
+            CoupledSnapshot before = simulation.GetSnapshot();
+
+            CoupledStepResult result = simulation.Advance(
+                0.01,
+                new CoupledStepInputs(0.0, 10.0, 0.0001, 101325.0));
+
+            Assert.That(result.IsSuccess, Is.False);
+            Assert.That(result.Validation.Issues.Any(issue =>
+                issue.Code == "CUTTINGS_CONCENTRATION_RANGE"), Is.True);
+            Assert.That(result.Snapshot.Time, Is.EqualTo(before.Time));
+            Assert.That(result.Snapshot.Mechanics.AxialDisplacement,
+                Is.EqualTo(before.Mechanics.AxialDisplacement));
+            Assert.That(result.Snapshot.BitRock!.BottomHoleDepth,
+                Is.EqualTo(before.BitRock!.BottomHoleDepth));
+            Assert.That(result.Snapshot.Hydraulics.CellMeasuredDepth,
+                Is.EqualTo(before.Hydraulics.CellMeasuredDepth));
+            Assert.That(result.Snapshot.Hydraulics.TotalFluidMass,
+                Is.EqualTo(before.Hydraulics.TotalFluidMass));
+            Assert.That(result.Snapshot.Hydraulics.AnnularMixtureDensity,
+                Is.EqualTo(before.Hydraulics.AnnularMixtureDensity));
+            Assert.That(result.Snapshot.Hydraulics.SuspendedVolumeFraction,
+                Is.EqualTo(before.Hydraulics.SuspendedVolumeFraction));
+            Assert.That(result.Snapshot.Cuttings!.CellMeasuredDepth,
+                Is.EqualTo(before.Cuttings!.CellMeasuredDepth));
+            Assert.That(result.Snapshot.Cuttings.CumulativeGeneratedVolume,
+                Is.EqualTo(before.Cuttings.CumulativeGeneratedVolume));
+        }
+
+        [Test]
+        public void BedRequestDuringDrillingRollsBackMechanicsBitAndHydraulics()
+        {
+            ModelParts parts = CreateDrillingParts();
+            CoupledSimulation simulation = new(
+                parts.Specification,
+                parts.Mechanics,
+                parts.Hydraulics,
+                parts.HydraulicGeometry,
+                new CouplingOptions(0.01),
+                new BitRockInteraction(parts.Specification.BitRock!, 100.0, 100.0),
+                onBottomOptions: new OnBottomCouplingOptions(MaximumIterations: 60));
+            CoupledSnapshot before = simulation.GetSnapshot();
+            double[] bed = new double[parts.HydraulicGeometry.Cells.Count];
+            bed[^1] = 1.0e-6;
+
+            CoupledStepResult result = simulation.Advance(
+                0.01,
+                new CoupledStepInputs(0.0, 10.0, 0.0001, 101325.0, bed));
+
+            Assert.That(result.IsSuccess, Is.False);
+            Assert.That(result.Validation.Issues.Any(issue => issue.Code == "COUPLING_BED_DOMAIN_GROWTH"), Is.True);
+            Assert.That(result.Snapshot.Time, Is.EqualTo(before.Time));
+            Assert.That(result.Snapshot.BitRock!.Time, Is.EqualTo(before.BitRock!.Time));
+            Assert.That(result.Snapshot.BitRock.BottomHoleDepth, Is.EqualTo(before.BitRock.BottomHoleDepth));
+            Assert.That(result.Snapshot.Mechanics.AxialDisplacement, Is.EqualTo(before.Mechanics.AxialDisplacement));
+            Assert.That(result.Snapshot.Hydraulics.CellMeasuredDepth, Is.EqualTo(before.Hydraulics.CellMeasuredDepth));
+            Assert.That(result.Snapshot.Hydraulics.TotalFluidMass, Is.EqualTo(before.Hydraulics.TotalFluidMass));
+        }
+
+        private static ModelParts CreateParts(
+            double inclination,
+            AnnularPressureLossModel annularPressureLossModel = AnnularPressureLossModel.ResultantConcentric,
+            bool includeToolJoint = false)
+        {
+            const double blockPosition = 10.0;
+            const double bitDepth = 95.0;
+            const double bottomHoleDepth = 100.0;
+            TemperatureProfile temperature = new(new[]
+            {
+                new TemperaturePoint(0.0, 300.0),
+                new TemperaturePoint(bottomHoleDepth, 300.0)
+            });
+            SimulationSpecification specification = new(
+                new InitializationGeometry(blockPosition, bitDepth, bottomHoleDepth),
+                new GridOptions(10.0, 2.0, 20.0),
+                new[]
+                {
+                    new DrillStringSection(
+                        0.0,
+                        105.0,
+                        0.127,
+                        0.100,
+                        25.0,
+                        2.05e11,
+                        0.29,
+                        0.12,
+                        includeToolJoint
+                            ? new ToolJointSpecification(0.168275, 0.0889, 0.635, 10.0)
+                            : null)
+                },
+                new[]
+                {
+                    new WellboreSection(0.0, bottomHoleDepth, 0.216)
+                },
+                new[]
+                {
+                    new TrajectoryStation(0.0, inclination, 0.0),
+                    new TrajectoryStation(bottomHoleDepth, inclination, 0.0)
+                },
+                new FixedTemperatureProfiles(temperature, temperature),
+                new BulkMudPvtModel(1000.0, 0.0, 5.0e-7, 0.0, 0.0, 0.0),
+                new PowerLawRheologyModel(
+                    PressureTemperaturePolynomial.Constant(0.05),
+                    PressureTemperaturePolynomial.Constant(1.0),
+                    0.01),
+                new PressureTemperatureRange(1.0e5, 50.0e6, 280.0, 350.0),
+                hydraulics: HydraulicOptions.Default with
+                {
+                    BitPressureLossCoefficient = 1.0e8,
+                    PressureTolerance = 1.0e-5,
+                    AnnularPressureLossModel = annularPressureLossModel
+                });
+            PreparedGrid grid = PreparedGridBuilder.Build(specification).Grid!;
+            MechanicalMesh mechanicalMesh = MechanicalMeshBuilder.Build(specification).Mesh!;
+            HydraulicGeometry hydraulicGeometry = HydraulicGeometryBuilder.Build(specification, grid).Geometry!;
+            HydraulicSteadySnapshot steady = HydraulicSteadyStateSolver.Solve(
+                specification,
+                hydraulicGeometry,
+                new HydraulicSteadyInputs(0.0001, 101325.0)).Snapshot!;
+            MechanicalSystem mechanics = new(mechanicalMesh, specification.Mechanics);
+            HydraulicTransientSystem hydraulics = new(specification, hydraulicGeometry, steady);
+            return new ModelParts(specification, mechanicalMesh, hydraulicGeometry, mechanics, hydraulics);
+        }
+
+        private static ModelParts CreateDrillingParts(
+            bool includeCuttings = false,
+            double cuttingsGenerationFactor = 1.0,
+            bool useDetournay = false)
+        {
+            const double bitDepth = 99.999999;
+            const double bottomHoleDepth = 100.0;
+            const double futureDepth = 110.0;
+            TemperatureProfile temperature = new(new[]
+            {
+                new TemperaturePoint(0.0, 300.0),
+                new TemperaturePoint(futureDepth, 300.0)
+            });
+            MechanicalOptions mechanicsOptions = MechanicalOptions.Default with
+            {
+                CoulombFrictionCoefficient = 0.0,
+                AxialModalDampingRatio = 0.0,
+                TorsionalModalDampingRatio = 0.0
+            };
+            BitRockSpecification bitRock = new(
+                0.216,
+                0.35,
+                0.09402,
+                1.16e-9,
+                0.02,
+                1000.0,
+                0.1,
+                1.0e-4,
+                new FormationStrengthProfile(new[]
+                {
+                    new FormationStrengthPoint(95.0, 50.0e6),
+                    new FormationStrengthPoint(futureDepth, 50.0e6)
+                }));
+            DetournayBitRockSpecification detournayBitRock = new(
+                BitDiameter: 0.216,
+                InnerRadiusRatio: 0.0,
+                IntrinsicSpecificEnergy: 100.0e6,
+                CuttingWeightCoefficient: 0.6,
+                ContactLengthRate: 2.0,
+                CharacteristicContactLength: 0.002,
+                ContactStrength: 50.0e6,
+                BitConstant: 1.2,
+                StaticFrictionCoefficient: 0.5,
+                KineticFrictionCoefficient: 0.3,
+                StribeckAngularVelocity: 2.0,
+                StribeckExponent: 2.0,
+                ViscousFrictionCoefficient: 0.0,
+                AngularRegularizationSpeed: 0.01,
+                MaximumDepthOfCutPerRevolution: 0.01,
+                MaximumRateOfPenetration: 0.1,
+                AngularSpeedAveragingWindow: 0.1,
+                ContactTolerance: 1.0e-4);
+            SimulationSpecification specification = new(
+                new InitializationGeometry(10.0, bitDepth, bottomHoleDepth),
+                new GridOptions(10.0, 2.0, 20.0),
+                new[]
+                {
+                    new DrillStringSection(0.0, 109.999999, 0.127, 0.100, 25.0, 2.05e11, 0.29, 0.12)
+                },
+                new[] { new WellboreSection(0.0, bottomHoleDepth, 0.216) },
+                new[]
+                {
+                    new TrajectoryStation(0.0, 0.0, 0.0),
+                    new TrajectoryStation(futureDepth, 0.0, 0.0)
+                },
+                new FixedTemperatureProfiles(temperature, temperature),
+                new BulkMudPvtModel(1000.0, 0.0, 5.0e-7, 0.0, 0.0, 0.0),
+                new PowerLawRheologyModel(
+                    PressureTemperaturePolynomial.Constant(0.05),
+                    PressureTemperaturePolynomial.Constant(1.0),
+                    0.01),
+                new PressureTemperatureRange(1.0e5, 50.0e6, 280.0, 350.0),
+                mechanicsOptions,
+                HydraulicOptions.Default with
+                {
+                    BitPressureLossCoefficient = 1.0e8,
+                    PressureTolerance = 1.0e-5
+                },
+                bitRock: useDetournay ? null : bitRock,
+                cuttings: includeCuttings
+                    ? CuttingsTransportSpecification.Default with
+                    {
+                        GenerationFactor = cuttingsGenerationFactor
+                    }
+                    : null,
+                detournayBitRock: useDetournay ? detournayBitRock : null);
+            PreparedGrid grid = PreparedGridBuilder.Build(specification).Grid!;
+            MechanicalMesh mechanicalMesh = MechanicalMeshBuilder.Build(specification).Mesh!;
+            HydraulicGeometry hydraulicGeometry = HydraulicGeometryBuilder.Build(specification, grid).Geometry!;
+            HydraulicSteadySnapshot steady = HydraulicSteadyStateSolver.Solve(
+                specification,
+                hydraulicGeometry,
+                new HydraulicSteadyInputs(0.0001, 101325.0)).Snapshot!;
+            double[] angularVelocity = Enumerable.Repeat(10.0, mechanicalMesh.NodeCount).ToArray();
+            MechanicalSystem mechanics = new(
+                mechanicalMesh,
+                mechanicsOptions,
+                new MechanicalInitialState(AngularVelocity: angularVelocity));
+            HydraulicTransientSystem hydraulics = new(specification, hydraulicGeometry, steady);
+            return new ModelParts(specification, mechanicalMesh, hydraulicGeometry, mechanics, hydraulics);
+        }
+
+        private static string JoinIssues(ValidationResult result)
+        {
+            return string.Join(Environment.NewLine, result.Issues.Select(issue => $"{issue.Code}: {issue.Message}"));
+        }
+
+        private sealed record ModelParts(
+            SimulationSpecification Specification,
+            MechanicalMesh MechanicalMesh,
+            HydraulicGeometry HydraulicGeometry,
+            MechanicalSystem Mechanics,
+            HydraulicTransientSystem Hydraulics);
+    }
+}

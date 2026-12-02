@@ -27,6 +27,12 @@ It contains the following standard libraries implemented in .NET, relevant for t
 ## Deployment
 Most of these libraries have been packaged as .NET NuGets and published to [nuget.org](https://www.nuget.org/packages?q=OSDC.Dotnetlibraries).
 
+## Simplified transient drilling model
+
+The [model and calibration library](OSDC.DotnetLibraries.General/OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel/readme.md) couples heat transfer, hydraulics, drill-string mechanics, bit-rock interaction, and cuttings transport. It includes steady, streaming, and shadow calibration. Its README covers the MIT-licensed .NET 8 package and the GitHub Actions workflow for nuget.org trusted publishing.
+
+The [integration dashboard and digital-twin playback](OSDC.DotnetLibraries.General/OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel.IntegrationTest/README.md) exercise the library with anonymized drilling cases. The playback documentation explains the WOB and hook-load traces, calibration, and checkpoints. The [unit test project](OSDC.DotnetLibraries.General/OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel.UnitTest/README.md) covers the library's model and calibration behavior.
+
 ## Shared semantic catalogue
 
 [Drilling.SemanticCatalogue](OSDC.DotnetLibraries.General/OSDC.DotnetLibraries.Drilling.SemanticCatalogue/README.md) source version 0.19.0 contains 643 concepts (640 Reviewed and three Deprecated legacy names). It adds cross-domain resource, evaluator, calculation-lifecycle, partition-transfer and execution-provenance vocabulary plus circular physical-envelope composition for positional uncertainty, while preserving the Unit Conversion, Trajectory and earlier provider vocabularies. It uses UnitConversion 3.4.5 and canonical drilling reference profile 1.1.0. Publication is a separate step.

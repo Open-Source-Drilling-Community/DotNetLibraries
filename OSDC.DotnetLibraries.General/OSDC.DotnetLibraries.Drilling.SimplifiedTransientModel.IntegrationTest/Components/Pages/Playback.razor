@@ -1,0 +1,340 @@
+@page "/playback"
+@rendermode InteractiveServer
+@implements IAsyncDisposable
+@using OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel.IntegrationTest.Simulation
+@inject CalibratedPlaybackService PlaybackService
+
+<PageTitle>Anonymized auto-calibrated playback</PageTitle>
+
+<main>
+    <header class="hero">
+        <div>
+            <span class="eyebrow">Anonymized field playback · Auto-calibration</span>
+            <h1>12.25-inch operation playback</h1>
+            <p>Measured and simulated boundary values are compared on elapsed-time axes. The simulator detects suitable steady windows, calibrates immutable SI parameters, and records their standard uncertainties. No depth profiles or source identity metadata are exposed.</p>
+            <a class="page-link" href="/">Open manual integration viewer</a>
+        </div>
+        <div class="phase-card">
+            <span class="phase @(_status.IsHealthy ? "healthy" : "failed")">@PhaseText</span>
+            <strong>@($"{_status.Progress * 100.0:F1}%")</strong>
+            <small>@_status.CurrentTime.ToString("F0") / @_status.Duration.ToString("F0") s</small>
+        </div>
+    </header>
+
+    <section class="playback-toolbar">
+        <div class="actions">
+            <button class="primary" @onclick="StartFromScratchAsync" disabled="@_status.IsRunning">Restart from scratch</button>
+            <button @onclick="ResumeAsync" disabled="@(_status.IsRunning || !PlaybackService.HasSavedState)">Resume saved run</button>
+            <button @onclick="PauseAsync" disabled="@(!_status.IsRunning)">Pause</button>
+        </div>
+        <div class="filter-controls">
+            <div class="control">
+                <label>From elapsed time</label>
+                <div><input type="number" min="0" step="60" @bind="_fromTime" /><span>s</span></div>
+            </div>
+            <div class="control">
+                <label>To elapsed time</label>
+                <div><input type="number" min="0" step="60" @bind="_toTime" /><span>s</span></div>
+            </div>
+            <button @onclick="ApplyFilter">Apply time filter</button>
+            <button class="compact" @onclick="ClearFilter">Show all</button>
+        </div>
+    </section>
+
+    <div class="progress-track"><div style="width:@(_status.Progress * 100.0)%"></div></div>
+    <div class="status @(_status.IsHealthy ? "ok" : "error")">@_status.Message</div>
+
+    <section class="metrics">
+        <article><span>Playback speed</span><strong>@_status.WallClockSpeed.ToString("F1")× real time</strong></article>
+        <article><span>Active runtime</span><strong>@FormatActiveRuntime(_status.ActiveWallClockSeconds)</strong>
+            @if (_status.ActiveWallClockIsPartial && _status.ActiveWallClockSeconds.HasValue)
+            {
+                <small>Earlier runtime was not recorded</small>
+            }
+        </article>
+        <article><span>Samples processed</span><strong>@_status.CurrentIndex.ToString("N0") / @_status.SampleCount.ToString("N0")</strong></article>
+        <article><span>Calibration revision</span><strong>@_status.CalibrationRevision</strong></article>
+        <article><span>BHA case input · @(PlaybackService.BhaPolicy == BhaPlaybackPolicy.Fixed ? "Fixed" : "Estimate from SPP")</span>
+            <strong>@(PlaybackService.ConfiguredBhaPressureLossCoefficient is double value ? $"{value:G6} 1/m⁴" : "Unknown")</strong></article>
+        <article><span>Estimated empty-block weight</span><strong>@($"{_status.EstimatedEmptyBlockWeight / 9806.65:F1} tonf")</strong></article>
+        <article><span>Persisted output</span><strong>@(_status.LastSavedAt?.ToString("HH:mm:ss") ?? "not yet")</strong></article>
+    </section>
+
+    @if (_status.Results.Count == 0)
+    {
+        <div class="empty-state">No logged results fall inside the selected elapsed-time interval yet.</div>
+    }
+    else
+    {
+        <h2>Rig position and measured depths</h2>
+        <section class="chart-grid">
+            <LineChart Title="Block position" XAxisLabel="Elapsed time (s)" YAxisLabel="Block position above RTE (m)" Series="@BlockPositionSeries()" />
+            <LineChart Title="Bit and bottom-hole depths" XAxisLabel="Elapsed time (s)" YAxisLabel="Measured depth (m, + downward)" Series="@DepthSeries()" DepthIncreasesDownward="true" />
+        </section>
+
+        <h2>Measured and estimated boundary values</h2>
+        <label><input type="checkbox" @bind="_showUnfilteredSwob" /> Show unfiltered SWOB</label>
+        <section class="chart-grid">
+            <LineChart Title="Top-of-string force" XAxisLabel="Elapsed time (s)" YAxisLabel="Force (tonf)" Series="@Compare(r => r.MeasuredHookLoad, r => r.EstimatedHookLoad, 1.0 / 9806.65)" />
+            <LineChart Title="Surface torque" XAxisLabel="Elapsed time (s)" YAxisLabel="Torque (kN·m)" Series="@Compare(r => r.MeasuredTopTorque, r => r.EstimatedTopTorque, 1e-3)" />
+            <LineChart Title="Standpipe pressure" XAxisLabel="Elapsed time (s)" YAxisLabel="Pressure (bar)" Series="@Compare(r => r.MeasuredSurfacePressure, r => r.EstimatedSurfacePressure, 1e-5)" NonnegativeYAxis="true" />
+            <LineChart Title="Weight on bit" XAxisLabel="Elapsed time (s)" YAxisLabel="Force (kN)" Series="@WeightOnBitSeries()" NonnegativeYAxis="true" />
+            <LineChart Title="Rate of penetration" XAxisLabel="Elapsed time (s)" YAxisLabel="ROP (m/h)" Series="@Compare(r => r.MeasuredRateOfPenetration, r => r.EstimatedRateOfPenetration, 3600.0)" NonnegativeYAxis="true" />
+            <LineChart Title="Rotational velocity" XAxisLabel="Elapsed time (s)" YAxisLabel="Angular velocity (rpm)" Series="@Compare(r => r.MeasuredAngularVelocity, r => r.EstimatedBitAngularVelocity, 60.0 / (2.0 * Math.PI))" />
+        </section>
+
+        <h2>Calibration estimates and standard uncertainty</h2>
+        <section class="chart-grid">
+            <LineChart Title="Common kinetic mechanical friction" XAxisLabel="Elapsed time (s)" YAxisLabel="Coefficient (-)" Series="@EstimateWithUncertainty(r => r.MechanicalFriction, r => r.MechanicalFrictionUncertainty)" NonnegativeYAxis="true" />
+            <LineChart Title="Surface hook-load pressure area" XAxisLabel="Elapsed time (s)" YAxisLabel="Effective area (m²)" Series="@EstimateWithUncertainty(r => r.SurfaceHookLoadPressureArea, r => r.SurfaceHookLoadPressureAreaUncertainty)" NonnegativeYAxis="true" />
+            <LineChart Title="Drill-string section mass factors" XAxisLabel="Elapsed time (s)" YAxisLabel="Mass-per-length factor (-)" Series="@StringMassSeries()" NonnegativeYAxis="true" />
+            <LineChart Title="Internal hydraulic multiplier" XAxisLabel="Elapsed time (s)" YAxisLabel="Multiplier (-)" Series="@EstimateWithUncertainty(r => r.InternalHydraulicMultiplier, r => r.InternalHydraulicUncertainty)" NonnegativeYAxis="true" />
+            <LineChart Title="Annular hydraulic multiplier" XAxisLabel="Elapsed time (s)" YAxisLabel="Multiplier (-)" Series="@EstimateWithUncertainty(r => r.AnnularHydraulicMultiplier, r => r.AnnularHydraulicUncertainty)" NonnegativeYAxis="true" />
+            <LineChart Title="Bit pressure-loss coefficient" XAxisLabel="Elapsed time (s)" YAxisLabel="Coefficient (SI)" Series="@EstimateWithUncertainty(r => r.BitPressureLossCoefficient, r => r.BitPressureLossUncertainty)" NonnegativeYAxis="true" />
+            <LineChart Title="Equivalent localized BHA pressure-loss coefficient" XAxisLabel="Elapsed time (s)" YAxisLabel="Coefficient (1/m⁴)" Series="@EstimateWithUncertainty(r => r.BhaPressureLossCoefficient, r => r.BhaPressureLossUncertainty)" NonnegativeYAxis="true" />
+            <LineChart Title="MSE bit-rock kinetic friction" XAxisLabel="Elapsed time (s)" YAxisLabel="Coefficient (-)" Series="@EstimateWithUncertainty(r => r.MseFriction, r => r.MseFrictionUncertainty)" NonnegativeYAxis="true" />
+            <LineChart Title="MSE-to-CCS conversion" XAxisLabel="Elapsed time (s)" YAxisLabel="Factor (-)" Series="@EstimateWithUncertainty(r => r.MseToCcs, r => r.MseToCcsUncertainty)" NonnegativeYAxis="true" />
+        </section>
+
+        <h2>Latest calibration in selected interval</h2>
+        <table class="parameter-table">
+            <thead><tr><th>Parameter</th><th>Estimate</th><th>Standard uncertainty</th></tr></thead>
+            <tbody>
+                @foreach ((string name, double estimate, double uncertainty) in LatestParameters())
+                {
+                    <tr><td>@name</td><td>@Format(estimate)</td><td>@Format(uncertainty)</td></tr>
+                }
+            </tbody>
+        </table>
+    }
+
+    <section class="case-notes">
+        <div>
+            <span class="eyebrow">Persistence</span>
+            <h2>Restartable calculation</h2>
+            <p>Results are appended every 10 simulated seconds. The playback index and active calibration are atomically checkpointed every 60 simulated seconds in <code>@PlaybackService.ResultDirectory</code>. Resume rebuilds the solver at the saved operating point and restores the accepted calibration. Mechanics are quasi-steady; hydraulics are transient while pumping and use the steady passive-boundary solution while pumps are off.</p>
+        </div>
+        <div>
+            <span class="eyebrow">Data treatment</span>
+            <h2>Identifiability notes</h2>
+            <p>The source interval has no downhole pressure telemetry and no direct flow-out channel. Internal, annular, and bit hydraulic efficiencies are therefore not separately identifiable and remain at their documented priors until suitable downhole measurements are supplied. After first fill, estimated SPP includes the persistent 24 m effective standpipe/rotary-hose mud-column head; this sensor head is separate from downhole frictional loss. In digital-twin mode, a sustained 5 bar rise above that density-adjusted static head confirms a full pipe after 3 s. The confirmation gate does not postpone filling: commanded volume continuously raises the tracked mud inventory and its contained-fluid contribution to hook load. Across connection rebases, the wet length is retained relative to the bit so newly added pipe remains dry until it is actually filled. Hydraulic updates require a stable, pressure-confirmed, flow-balanced off-bottom plateau and never run while drilling. Bit torque is inferred from surface torque after a robust rotating off-bottom tare. Digital-twin slips detection uses hook-load transfer against the applicable elevator or top-drive tare, with a dwell on entry and release. While in slips, movement of the travelling equipment is independent of the supported string and estimated hook load is zero. Tare learning still requires stable, pump-off conditions. WOB combines bias-corrected SWOB with a matched off-bottom hook-load counterfactual according to their uncertainties, rejects implausible counterfactuals, reports zero when clearly off bottom or in slips, and leaves a gap when contact is uncertain. One-direction axial motion may calibrate friction from its incremental load relative to a stationary, load-bearing reference within 25 m and the same fill regime. The common kinetic coefficient is restricted to 0.10–0.50. Where sweeping that friction range has negligible hook-load effect, section mass is fitted from the slope across distinct suspended-weight plateaus, with equipment tare represented by an intercept. Repeated points at the same weight do not create false confidence, and completed lower-section factors freeze as new upper sections enter. Sustained drilling is split into 30 s calibration windows; credible MSE candidates advance through bounded sequential updates.</p>
+        </div>
+    </section>
+</main>
+
+@code {
+    private PlaybackStatus _status = new(false, false, true, "Loading", 0, 0, 0, 0, 0, 0, 0, null, Array.Empty<PlaybackResult>());
+    private PeriodicTimer? _timer;
+    private CancellationTokenSource? _refreshCancellation;
+    private double? _fromTime;
+    private double? _toTime;
+    private double? _appliedFrom;
+    private double? _appliedTo;
+    private bool _showUnfilteredSwob;
+
+    private string PhaseText => _status.IsComplete ? "Complete" : _status.IsRunning ? "Running" : _status.IsHealthy ? "Paused" : "Failed";
+
+    protected override void OnInitialized()
+    {
+        Refresh();
+        _timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
+        _refreshCancellation = new CancellationTokenSource();
+        _ = RefreshLoopAsync(_refreshCancellation.Token);
+    }
+
+    private async Task RefreshLoopAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            while (_timer != null && await _timer.WaitForNextTickAsync(cancellationToken))
+            {
+                await InvokeAsync(() => { Refresh(); StateHasChanged(); });
+            }
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { }
+    }
+
+    private async Task StartFromScratchAsync()
+    {
+        await PlaybackService.StartFromScratchAsync();
+        Refresh();
+    }
+
+    private async Task ResumeAsync()
+    {
+        await PlaybackService.ResumeSavedAsync();
+        Refresh();
+    }
+
+    private async Task PauseAsync()
+    {
+        await PlaybackService.PauseAsync();
+        Refresh();
+    }
+
+    private void ApplyFilter()
+    {
+        _appliedFrom = _fromTime;
+        _appliedTo = _toTime;
+        Refresh();
+    }
+
+    private void ClearFilter()
+    {
+        _fromTime = _toTime = _appliedFrom = _appliedTo = null;
+        Refresh();
+    }
+
+    private void Refresh() => _status = PlaybackService.GetStatus(_appliedFrom, _appliedTo);
+
+    private IReadOnlyList<ChartSeries> Compare(
+        Func<PlaybackResult, double?> measured,
+        Func<PlaybackResult, double> estimated,
+        double scale)
+    {
+        PlaybackResult[] measuredRows = _status.Results.Where(row => measured(row) is double value && double.IsFinite(value)).ToArray();
+        PlaybackResult[] estimatedRows = _status.Results.Where(row => double.IsFinite(estimated(row))).ToArray();
+        return new[]
+        {
+            new ChartSeries("Measured", "#34d399", measuredRows.Select(row => row.Time).ToArray(), measuredRows.Select(row => measured(row)!.Value * scale).ToArray()),
+            new ChartSeries("Estimated", "#60a5fa", estimatedRows.Select(row => row.Time).ToArray(), estimatedRows.Select(row => estimated(row) * scale).ToArray())
+        };
+    }
+
+    private IReadOnlyList<ChartSeries> BlockPositionSeries()
+    {
+        PlaybackResult[] rows = _status.Results
+            .Where(row => row.BlockPosition is double value && double.IsFinite(value))
+            .ToArray();
+        return new[]
+        {
+            new ChartSeries("BLOCKPOS", "#22d3ee",
+                rows.Select(row => row.Time).ToArray(),
+                rows.Select(row => row.BlockPosition!.Value).ToArray())
+        };
+    }
+
+    private IReadOnlyList<ChartSeries> WeightOnBitSeries()
+    {
+        PlaybackResult[] reconstructedRows = _status.Results
+            .Where(row => row.ReconstructedWeightOnBit is double value && double.IsFinite(value))
+            .ToArray();
+        PlaybackResult[] estimatedRows = _status.Results
+            .Where(row => double.IsFinite(row.EstimatedWeightOnBit))
+            .ToArray();
+        return new[]
+        {
+            new ChartSeries(_showUnfilteredSwob ? "Raw SWOB" : "SWOB (filtered)", "#94a3b8",
+                _status.Results.Select(row => row.Time).ToArray(),
+                _status.Results.Select(row => (row.DisplayedSurfaceWeightOnBit(_showUnfilteredSwob) ?? double.NaN) * 1e-3).ToArray()),
+            new ChartSeries("Reconstructed/fused", "#34d399", _status.Results.Select(row => row.Time).ToArray(),
+                _status.Results.Select(row => (row.MeasuredWeightOnBit ?? double.NaN) * 1e-3).ToArray()),
+            new ChartSeries("Hook-load reconstruction", "#f59e0b", reconstructedRows.Select(row => row.Time).ToArray(),
+                reconstructedRows.Select(row => row.ReconstructedWeightOnBit!.Value * 1e-3).ToArray()),
+            new ChartSeries("Model", "#60a5fa", estimatedRows.Select(row => row.Time).ToArray(),
+                estimatedRows.Select(row => row.EstimatedWeightOnBit * 1e-3).ToArray())
+        };
+    }
+
+    private IReadOnlyList<ChartSeries> DepthSeries()
+    {
+        PlaybackResult[] bitRows = _status.Results
+            .Where(row => row.BitDepth is double value && double.IsFinite(value))
+            .ToArray();
+        PlaybackResult[] holeRows = _status.Results
+            .Where(row => row.BottomHoleDepth is double value && double.IsFinite(value))
+            .ToArray();
+        return new[]
+        {
+            new ChartSeries("Bit", "#60a5fa",
+                bitRows.Select(row => row.Time).ToArray(),
+                bitRows.Select(row => row.BitDepth!.Value).ToArray()),
+            new ChartSeries("Bottom hole", "#f59e0b",
+                holeRows.Select(row => row.Time).ToArray(),
+                holeRows.Select(row => row.BottomHoleDepth!.Value).ToArray())
+        };
+    }
+
+    private IReadOnlyList<ChartSeries> EstimateWithUncertainty(
+        Func<PlaybackResult, double> estimate,
+        Func<PlaybackResult, double> uncertainty)
+    {
+        PlaybackResult[] estimateRows = _status.Results.Where(row => double.IsFinite(estimate(row))).ToArray();
+        PlaybackResult[] uncertainRows = estimateRows.Where(row => double.IsFinite(uncertainty(row))).ToArray();
+        return new[]
+        {
+            new ChartSeries("Estimate", "#a855f7", estimateRows.Select(row => row.Time).ToArray(), estimateRows.Select(estimate).ToArray()),
+            new ChartSeries("+1σ", "#f59e0b", uncertainRows.Select(row => row.Time).ToArray(), uncertainRows.Select(row => estimate(row) + uncertainty(row)).ToArray()),
+            new ChartSeries("−1σ", "#fb7185", uncertainRows.Select(row => row.Time).ToArray(), uncertainRows.Select(row => Math.Max(0.0, estimate(row) - uncertainty(row))).ToArray())
+        };
+    }
+
+    private IReadOnlyList<ChartSeries> StringMassSeries()
+    {
+        string[] keys = _status.Results
+            .SelectMany(row => row.StringMassParameters ?? Array.Empty<StringMassPlaybackParameter>())
+            .Select(parameter => parameter.SectionKey)
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+        string[] colors = { "#a855f7", "#22d3ee", "#f59e0b", "#34d399", "#fb7185" };
+        List<ChartSeries> series = new();
+        for (int keyIndex = 0; keyIndex < keys.Length; keyIndex++)
+        {
+            string key = keys[keyIndex];
+            (PlaybackResult Row, StringMassPlaybackParameter Parameter)[] rows = _status.Results
+                .Select(row => (Row: row, Parameter: row.StringMassParameters?.FirstOrDefault(parameter => parameter.SectionKey == key)))
+                .Where(item => item.Parameter != null)
+                .Select(item => (item.Row, item.Parameter!))
+                .ToArray();
+            string color = colors[keyIndex % colors.Length];
+            series.Add(new ChartSeries(key, color,
+                rows.Select(item => item.Row.Time).ToArray(),
+                rows.Select(item => item.Parameter.MassPerLengthMultiplier).ToArray()));
+            series.Add(new ChartSeries($"{key} +1σ", "#f59e0b",
+                rows.Select(item => item.Row.Time).ToArray(),
+                rows.Select(item => item.Parameter.MassPerLengthMultiplier + item.Parameter.StandardUncertainty).ToArray()));
+            series.Add(new ChartSeries($"{key} −1σ", "#fb7185",
+                rows.Select(item => item.Row.Time).ToArray(),
+                rows.Select(item => Math.Max(0.0, item.Parameter.MassPerLengthMultiplier - item.Parameter.StandardUncertainty)).ToArray()));
+        }
+        return series;
+    }
+
+    private IEnumerable<(string Name, double Estimate, double Uncertainty)> LatestParameters()
+    {
+        PlaybackResult row = _status.Results[^1];
+        yield return ("Common kinetic mechanical friction", row.MechanicalFriction, row.MechanicalFrictionUncertainty);
+        yield return ("Surface hook-load pressure area", row.SurfaceHookLoadPressureArea, row.SurfaceHookLoadPressureAreaUncertainty);
+        foreach (StringMassPlaybackParameter parameter in row.StringMassParameters ?? Array.Empty<StringMassPlaybackParameter>())
+        {
+            yield return ($"Mass factor ({parameter.SectionKey}{(parameter.IsFrozen ? ", frozen" : string.Empty)})",
+                parameter.MassPerLengthMultiplier, parameter.StandardUncertainty);
+        }
+        yield return ("Internal hydraulic multiplier", row.InternalHydraulicMultiplier, row.InternalHydraulicUncertainty);
+        yield return ("Annular hydraulic multiplier", row.AnnularHydraulicMultiplier, row.AnnularHydraulicUncertainty);
+        yield return ("Bit pressure-loss coefficient", row.BitPressureLossCoefficient, row.BitPressureLossUncertainty);
+        yield return ("Equivalent BHA pressure-loss coefficient", row.BhaPressureLossCoefficient, row.BhaPressureLossUncertainty);
+        yield return ("MSE bit-rock kinetic friction", row.MseFriction, row.MseFrictionUncertainty);
+        yield return ("MSE-to-CCS conversion", row.MseToCcs, row.MseToCcsUncertainty);
+    }
+
+    private static string FormatActiveRuntime(double? seconds)
+    {
+        if (seconds is not double activeSeconds)
+        {
+            return "Not recorded";
+        }
+        long wholeSeconds = (long)activeSeconds;
+        return $"{wholeSeconds / 3600:00}:{wholeSeconds / 60 % 60:00}:{wholeSeconds % 60:00}";
+    }
+
+    private static string Format(double value) => double.IsFinite(value) ? value.ToString("G6", CultureInfo.InvariantCulture) : "not estimated";
+
+    public ValueTask DisposeAsync()
+    {
+        _refreshCancellation?.Cancel();
+        _refreshCancellation?.Dispose();
+        _timer?.Dispose();
+        return ValueTask.CompletedTask;
+    }
+}

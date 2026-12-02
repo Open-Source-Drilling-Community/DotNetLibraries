@@ -1,0 +1,93 @@
+name: Publish Simplified Transient Model NuGet
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Package version matching the library project
+        required: true
+        default: '0.1.0'
+        type: string
+      publish:
+        description: Publish the package to nuget.org
+        required: true
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  pack:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      PROJECT: OSDC.DotnetLibraries.General/OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel/OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel.csproj
+      PACKAGE_ID: OSDC.DotNetLibraries.Drilling.SimplifiedTransientModel
+      VERSION: ${{ inputs.version }}
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Verify release version
+        shell: bash
+        run: |
+          project_version="$(dotnet msbuild "$PROJECT" -nologo -getProperty:Version)"
+          if [[ "$VERSION" != "$project_version" ]]; then
+            echo "Requested version must match the library project version ($project_version)."
+            exit 1
+          fi
+
+      - name: Build and pack library
+        run: dotnet pack "$PROJECT" --configuration Release -p:GeneratePackageOnBuild=false --output artifacts
+
+      - name: Verify package
+        run: unzip -t "artifacts/$PACKAGE_ID.$VERSION.nupkg"
+
+      - name: Upload package artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: simplified-transient-model-nuget
+          path: artifacts/*.nupkg
+          if-no-files-found: error
+
+  publish:
+    if: inputs.publish && github.ref == 'refs/heads/main'
+    needs: pack
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: nuget
+    permissions:
+      id-token: write
+    concurrency:
+      group: publish-simplified-transient-model-nuget
+      cancel-in-progress: false
+    steps:
+      - name: Download verified package
+        uses: actions/download-artifact@v4
+        with:
+          name: simplified-transient-model-nuget
+          path: artifacts
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Authenticate to nuget.org
+        id: nuget-login
+        uses: NuGet/login@v1
+        with:
+          user: ${{ vars.NUGET_USER || secrets.NUGET_USER }}
+
+      - name: Publish to nuget.org
+        env:
+          NUGET_API_KEY: ${{ steps.nuget-login.outputs.NUGET_API_KEY }}
+        run: dotnet nuget push artifacts/*.nupkg --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json
