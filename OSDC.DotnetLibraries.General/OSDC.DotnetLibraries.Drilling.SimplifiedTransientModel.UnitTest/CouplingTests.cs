@@ -447,6 +447,13 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel.UnitTest
             CoupledStepInputs initialInputs = new(0.0, 10.0, 0.0001, 101325.0);
             CoupledStepResult initialized = live.Advance(0.01, initialInputs);
             Assert.That(initialized.IsSuccess, Is.True, JoinIssues(initialized.Validation));
+            Assert.That(initialized.Snapshot.Cuttings, Is.Not.Null);
+            Assert.That(initialized.Snapshot.Cuttings!.TotalSuspendedVolume +
+                initialized.Snapshot.Cuttings.TotalDepositedVolume, Is.GreaterThan(0.0));
+
+            // Reproduce a mature playback checkpoint: conservation is rebased while a nonzero
+            // cuttings inventory remains in the well, then the digital twin is forked.
+            live.RebaseTime();
 
             CoupledSimulation fork = live.Fork();
             CoupledSnapshot liveAtFork = live.GetSnapshot();

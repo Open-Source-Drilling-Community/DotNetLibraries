@@ -1163,7 +1163,7 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
             (double[])larsenEquilibriumBedArea_.Clone(),
             (double[])jalukarCriticalVelocityMultiplier_.Clone(),
             (double[])bassalRemainingCuttingsMultiplier_.Clone(),
-            time_, cumulativeGeneratedVolume_, cumulativeOutletVolume_, correlationAge_,
+            time_, initialSolidVolume_, cumulativeGeneratedVolume_, cumulativeOutletVolume_, correlationAge_,
             correlationsInitialized_, correlationRefreshCount_);
 
         private void Restore(TransportCheckpoint checkpoint)
@@ -1179,6 +1179,7 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
             jalukarCriticalVelocityMultiplier_ = checkpoint.JalukarCriticalVelocityMultiplier;
             bassalRemainingCuttingsMultiplier_ = checkpoint.BassalRemainingCuttingsMultiplier;
             time_ = checkpoint.Time;
+            initialSolidVolume_ = checkpoint.InitialSolidVolume;
             cumulativeGeneratedVolume_ = checkpoint.GeneratedVolume;
             cumulativeOutletVolume_ = checkpoint.OutletVolume;
             correlationAge_ = checkpoint.CorrelationAge;
@@ -1214,6 +1215,7 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
             double[] JalukarCriticalVelocityMultiplier,
             double[] BassalRemainingCuttingsMultiplier,
             double Time,
+            double InitialSolidVolume,
             double GeneratedVolume,
             double OutletVolume,
             double CorrelationAge,
