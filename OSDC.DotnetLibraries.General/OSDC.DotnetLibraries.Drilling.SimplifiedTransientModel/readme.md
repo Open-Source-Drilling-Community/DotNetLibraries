@@ -7,7 +7,7 @@ This .NET 8 library implements a reduced-order transient drilling model coupling
 After publication, add the package to a .NET 8 or compatible project:
 
 ```shell
-dotnet add package OSDC.DotNetLibraries.Drilling.SimplifiedTransientModel --version 0.1.1
+dotnet add package OSDC.DotNetLibraries.Drilling.SimplifiedTransientModel --version 0.1.2
 ```
 
 The package includes the model and calibration APIs. Its dependency is `OSDC.DotnetLibraries.Drilling.Surveying` 1.3.10. The playback dashboard, field data, and test applications are separate projects. The playback application assembles calibration signals from field telemetry, including the hook-load WOB reconstruction and its fusion with bias-corrected surface WOB. The library processes the calibration signals supplied by its caller.
@@ -31,6 +31,10 @@ On nuget.org, open **Trusted Publishing** and create a GitHub policy for the acc
 Select the scope that allows publishing a new package for the initial release. Later releases only need permission to publish new versions. The workflow exchanges its GitHub OIDC token for a short-lived NuGet API key. See the [nuget.org Trusted Publishing guide](https://learn.microsoft.com/en-us/nuget/nuget-org/trusted-publishing).
 
 The model and calibration library are distributed under the MIT license.
+
+### Release 0.1.2
+
+Simulation checkpoints now preserve the hydraulic mass-accounting baseline as well as cumulative boundary mass. A fork restored from a running model therefore reports the same total mass and mass residual as its source at the branch point, and continues conservation accounting independently from that exact state.
 
 ## Execution plan and lifecycle support
 

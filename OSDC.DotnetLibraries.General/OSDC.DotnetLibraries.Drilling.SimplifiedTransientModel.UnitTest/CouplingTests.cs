@@ -549,6 +549,9 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel.UnitTest
             Assert.That(actual.Hydraulics.InternalFaceFlow, Is.EqualTo(expected.Hydraulics.InternalFaceFlow));
             Assert.That(actual.Hydraulics.AnnularFaceFlow, Is.EqualTo(expected.Hydraulics.AnnularFaceFlow));
             Assert.That(actual.Hydraulics.TotalFluidMass, Is.EqualTo(expected.Hydraulics.TotalFluidMass));
+            Assert.That(actual.Hydraulics.CumulativeBoundaryMass,
+                Is.EqualTo(expected.Hydraulics.CumulativeBoundaryMass));
+            Assert.That(actual.Hydraulics.MassResidual, Is.EqualTo(expected.Hydraulics.MassResidual));
             Assert.That(actual.BitRock, Is.EqualTo(expected.BitRock));
             Assert.That(actual.Cuttings?.Time, Is.EqualTo(expected.Cuttings?.Time));
             Assert.That(actual.Cuttings?.CellMeasuredDepth, Is.EqualTo(expected.Cuttings?.CellMeasuredDepth));

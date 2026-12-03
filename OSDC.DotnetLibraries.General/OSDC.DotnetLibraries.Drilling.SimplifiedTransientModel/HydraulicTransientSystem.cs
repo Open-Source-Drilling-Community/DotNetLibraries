@@ -2149,6 +2149,7 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
                 (double[])annularFastGel_.Clone(),
                 (double[])annularSlowGel_.Clone(),
                 time_,
+                initialMass_,
                 cumulativeBoundaryMass_,
                 inletPressure_,
                 internalBitPressure_,
@@ -2196,6 +2197,7 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
             annularFastGel_ = checkpoint.AnnularFastGel;
             annularSlowGel_ = checkpoint.AnnularSlowGel;
             time_ = checkpoint.Time;
+            initialMass_ = checkpoint.InitialMass;
             cumulativeBoundaryMass_ = checkpoint.CumulativeBoundaryMass;
             inletPressure_ = checkpoint.InletPressure;
             internalBitPressure_ = checkpoint.InternalBitPressure;
@@ -2388,6 +2390,7 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
             double[] AnnularFastGel,
             double[] AnnularSlowGel,
             double Time,
+            double InitialMass,
             double CumulativeBoundaryMass,
             double InletPressure,
             double InternalBitPressure,
