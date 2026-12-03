@@ -208,6 +208,78 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel.UnitTest
         }
 
         [Test]
+        public void AddedStandExtendsInternalCapacityWithoutFillingItOrRaisingAnnularLevel()
+        {
+            const double addedLength = 40.0;
+            const double atmosphericPressure = 101325.0;
+            ModelParts baseline = CreateParts(0.0);
+            HydraulicOptions sourceHydraulics = baseline.Specification.Hydraulics with
+            {
+                LiquidLevels = new LiquidLevelTrackingOptions(
+                    InitialInternalLiquidLevelDepth: -10.0,
+                    InitialAnnularLiquidLevelDepth: 0.0,
+                    AnnulusAutoFill: true,
+                    AnnulusAutoFillTargetDepth: 0.0)
+            };
+            SimulationSpecification source = CopySpecification(
+                baseline.Specification,
+                baseline.Specification.Initialization,
+                baseline.Specification.Grid,
+                baseline.Specification.DrillStringSections,
+                sourceHydraulics);
+            PreparedGrid sourceGrid = PreparedGridBuilder.Build(source).Grid!;
+            MechanicalMesh sourceMesh = MechanicalMeshBuilder.Build(source).Mesh!;
+            HydraulicGeometry sourceGeometry = HydraulicGeometryBuilder.Build(source, sourceGrid).Geometry!;
+            HydraulicSteadySnapshot sourceSteady = HydraulicSteadyStateSolver.Solve(
+                source, sourceGeometry, new HydraulicSteadyInputs(0.0001, atmosphericPressure)).Snapshot!;
+            CoupledSimulation simulation = new(
+                source,
+                new MechanicalSystem(sourceMesh, source.Mechanics),
+                new HydraulicTransientSystem(source, sourceGeometry, sourceSteady),
+                sourceGeometry);
+            CoupledSnapshot before = simulation.GetSnapshot();
+
+            DrillStringSection[] extendedSections = source.DrillStringSections
+                .Select((section, index) => index == source.DrillStringSections.Count - 1
+                    ? section with { EndLength = section.EndLength + addedLength }
+                    : section)
+                .ToArray();
+            SimulationSpecification replacement = CopySpecification(
+                source,
+                source.Initialization with { BlockPosition = source.Initialization.BlockPosition + addedLength },
+                new GridOptions(10.0, 2.0, 60.0),
+                extendedSections,
+                sourceHydraulics);
+            MechanicalMesh replacementMesh = MechanicalMeshBuilder.Build(replacement).Mesh!;
+
+            ValidationResult validation = simulation.ReconfigureMechanicalString(
+                replacement, replacementMesh, addedLength);
+            CoupledSnapshot after = simulation.GetSnapshot();
+
+            Assert.That(validation.IsValid, Is.True, JoinIssues(validation));
+            Assert.That(after.Hydraulics.InternalLiquidLevelDepth,
+                Is.EqualTo(before.Hydraulics.InternalLiquidLevelDepth).Within(1.0e-9));
+            Assert.That(after.Hydraulics.InternalLiquidLevelDepth, Is.GreaterThan(-50.0));
+            Assert.That(after.Hydraulics.AnnularLiquidLevelDepth, Is.EqualTo(0.0).Within(1.0e-9));
+            Assert.That(after.Hydraulics.InternalLiquidVolume,
+                Is.EqualTo(before.Hydraulics.InternalLiquidVolume).Within(1.0e-9));
+            Assert.That(after.Hydraulics.InletPressure, Is.EqualTo(atmosphericPressure).Within(1.0e-9));
+
+            CoupledStepResult filling = simulation.Advance(
+                0.1,
+                new CoupledStepInputs(0.0, 0.0, 0.001, atmosphericPressure, AnnulusAutoFill: true));
+
+            Assert.That(filling.IsSuccess, Is.True, JoinIssues(filling.Validation));
+            Assert.That(filling.Snapshot.Hydraulics.InternalLiquidLevelDepth,
+                Is.LessThan(after.Hydraulics.InternalLiquidLevelDepth));
+            Assert.That(filling.Snapshot.Hydraulics.InternalLiquidLevelDepth, Is.GreaterThan(-50.0));
+            Assert.That(filling.Snapshot.Hydraulics.InletPressure,
+                Is.EqualTo(atmosphericPressure).Within(1.0e-9));
+            Assert.That(filling.Snapshot.Hydraulics.AnnularLiquidLevelDepth,
+                Is.EqualTo(0.0).Within(1.0e-9));
+        }
+
+        [Test]
         public void RebaseTimePreservesDistributedStateAndRestartsConservationAccounts()
         {
             ModelParts parts = CreateDrillingParts(includeCuttings: true);
@@ -750,6 +822,31 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel.UnitTest
         {
             return string.Join(Environment.NewLine, result.Issues.Select(issue => $"{issue.Code}: {issue.Message}"));
         }
+
+        private static SimulationSpecification CopySpecification(
+            SimulationSpecification source,
+            InitializationGeometry initialization,
+            GridOptions grid,
+            IEnumerable<DrillStringSection> drillStringSections,
+            HydraulicOptions hydraulics) => new(
+                initialization,
+                grid,
+                drillStringSections,
+                source.WellboreSections,
+                source.Trajectory,
+                source.Temperatures,
+                source.Pvt,
+                source.Rheology,
+                source.OperatingRange,
+                source.Mechanics,
+                hydraulics,
+                source.BitRock,
+                source.Cuttings,
+                source.DetournayBitRock,
+                source.FloatValve,
+                source.HeatTransfer,
+                source.MudPropertyVariation,
+                source.Calibration);
 
         private sealed record ModelParts(
             SimulationSpecification Specification,

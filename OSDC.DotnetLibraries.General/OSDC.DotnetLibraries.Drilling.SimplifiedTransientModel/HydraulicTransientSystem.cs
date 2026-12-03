@@ -129,7 +129,7 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
         private double floatValvePressureBelow_ = double.NaN;
         private double floatValveFlowRate_ = double.NaN;
         private readonly TransientHeatTransferSystem? heatTransfer_;
-        private readonly LiquidLevelTrackingOptions liquidLevelOptions_;
+        private LiquidLevelTrackingOptions liquidLevelOptions_;
         private double trackedInternalLiquidMass_;
         private double trackedAnnularLiquidMass_;
         private double internalLiquidLevelDepth_;
@@ -240,6 +240,24 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
             cumulativeAnnularAutoFillVolume_ = 0.0;
             unresolvedInternalFillVolume_ = 0.0;
             cumulativeInternalFillCorrectionVolume_ = 0.0;
+        }
+
+        /// <summary>
+        /// Updates the physical internal-string inlet after a stopped string-length change while
+        /// conserving the accepted internal and annular liquid inventories. Added pipe above RTE
+        /// therefore starts empty; the annular free surface remains bounded by RTE.
+        /// </summary>
+        internal void ReconfigureStringTop(SimulationSpecification specification)
+        {
+            ArgumentNullException.ThrowIfNull(specification);
+            specification_ = specification;
+            liquidLevelOptions_ = specification.Hydraulics.LiquidLevels ?? new LiquidLevelTrackingOptions();
+            RefreshLiquidLevels(annulusAutoFillEnabled_, countAutoFill: false);
+            if (!InternalLiquidColumnIsFull())
+            {
+                inletPressure_ = liquidLevelOptions_.FreeSurfacePressure;
+                Array.Fill(internalFlow_, 0.0);
+            }
         }
 
         /// <summary>

@@ -913,6 +913,7 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
             {
                 return validation;
             }
+            hydraulics_.ReconfigureStringTop(effectiveSpecification);
             specification_ = effectiveSpecification;
             preparedGrid_ = grid.Grid!;
             double currentBitDepth = bitState?.BitDepth ?? hydraulicGeometry_.ActiveLength;
