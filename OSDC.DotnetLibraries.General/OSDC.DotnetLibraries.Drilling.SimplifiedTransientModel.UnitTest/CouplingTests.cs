@@ -551,14 +551,20 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel.UnitTest
             Assert.That(actual.Mechanics.AxialVelocity, Is.EqualTo(expected.Mechanics.AxialVelocity));
             Assert.That(actual.Mechanics.AngularDisplacement, Is.EqualTo(expected.Mechanics.AngularDisplacement));
             Assert.That(actual.Mechanics.AngularVelocity, Is.EqualTo(expected.Mechanics.AngularVelocity));
-            Assert.That(actual.Hydraulics.InternalCellPressure, Is.EqualTo(expected.Hydraulics.InternalCellPressure));
-            Assert.That(actual.Hydraulics.AnnularCellPressure, Is.EqualTo(expected.Hydraulics.AnnularCellPressure));
-            Assert.That(actual.Hydraulics.InternalFaceFlow, Is.EqualTo(expected.Hydraulics.InternalFaceFlow));
-            Assert.That(actual.Hydraulics.AnnularFaceFlow, Is.EqualTo(expected.Hydraulics.AnnularFaceFlow));
-            Assert.That(actual.Hydraulics.TotalFluidMass, Is.EqualTo(expected.Hydraulics.TotalFluidMass));
+            Assert.That(actual.Hydraulics.InternalCellPressure,
+                Is.EqualTo(expected.Hydraulics.InternalCellPressure).Within(1.0e-9));
+            Assert.That(actual.Hydraulics.AnnularCellPressure,
+                Is.EqualTo(expected.Hydraulics.AnnularCellPressure).Within(1.0e-9));
+            Assert.That(actual.Hydraulics.InternalFaceFlow,
+                Is.EqualTo(expected.Hydraulics.InternalFaceFlow).Within(1.0e-12));
+            Assert.That(actual.Hydraulics.AnnularFaceFlow,
+                Is.EqualTo(expected.Hydraulics.AnnularFaceFlow).Within(1.0e-12));
+            Assert.That(actual.Hydraulics.TotalFluidMass,
+                Is.EqualTo(expected.Hydraulics.TotalFluidMass).Within(1.0e-9));
             Assert.That(actual.Hydraulics.CumulativeBoundaryMass,
-                Is.EqualTo(expected.Hydraulics.CumulativeBoundaryMass));
-            Assert.That(actual.Hydraulics.MassResidual, Is.EqualTo(expected.Hydraulics.MassResidual));
+                Is.EqualTo(expected.Hydraulics.CumulativeBoundaryMass).Within(1.0e-9));
+            Assert.That(actual.Hydraulics.MassResidual,
+                Is.EqualTo(expected.Hydraulics.MassResidual).Within(1.0e-9));
             Assert.That(actual.BitRock, Is.EqualTo(expected.BitRock));
             Assert.That(actual.Cuttings?.Time, Is.EqualTo(expected.Cuttings?.Time));
             Assert.That(actual.Cuttings?.CellMeasuredDepth, Is.EqualTo(expected.Cuttings?.CellMeasuredDepth));

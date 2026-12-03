@@ -2004,6 +2004,13 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
             {
                 return geometry_.ActiveLength;
             }
+            double topDepth = isInternal ? InternalTopDepth() : 0.0;
+            double fullMass = MassBelowLevel(topDepth, isInternal);
+            double fullMassTolerance = System.Math.Max(1.0e-9, 1.0e-12 * fullMass);
+            if (liquidMass >= fullMass - fullMassTolerance)
+            {
+                return topDepth;
+            }
             double remaining = liquidMass;
             for (int index = geometry_.Cells.Count - 1; index >= 0; index--)
             {

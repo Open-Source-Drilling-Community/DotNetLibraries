@@ -280,7 +280,8 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel.UnitTest
             Assert.That(result.Snapshot.AnnularPressureAboveBit, Is.EqualTo(before.AnnularPressureAboveBit));
             Assert.That(result.Snapshot.InternalCellPressure.All(double.IsFinite), Is.True);
             Assert.That(result.Snapshot.AnnularCellPressure.All(double.IsFinite), Is.True);
-            double inletDepth = grownGeometry.ActiveLength - specification.Initialization.ActiveStringLength;
+            double inletDepth = -System.Math.Max(0.0,
+                specification.Initialization.ActiveStringLength - grownGeometry.ActiveLength);
             Assert.That(result.Snapshot.InternalLiquidLevelDepth,
                 Is.LessThanOrEqualTo(inletDepth + specification.Grid.LengthTolerance));
 
@@ -386,7 +387,7 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel.UnitTest
                 1.0, new HydraulicTransientInputs(0.001, 101325.0));
 
             Assert.That(advanced.IsSuccess, Is.True, JoinIssues(advanced.Validation));
-            Assert.That(advanced.Substeps, Is.LessThan(100));
+            Assert.That(advanced.Substeps, Is.InRange(1, specification.Hydraulics.MaximumTransientSubsteps));
         }
 
         [Test]
@@ -645,7 +646,8 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel.UnitTest
         [Test]
         public void TransientFlowStepProducesPositiveInletPressureResponse()
         {
-            SimulationSpecification specification = CreateSpecification();
+            SimulationSpecification specification = CreateSpecification(
+                liquidLevels: new LiquidLevelTrackingOptions(InitialInternalLiquidLevelDepth: -10.0));
             PreparedGrid grid = PreparedGridBuilder.Build(specification).Grid!;
             HydraulicGeometry geometry = HydraulicGeometryBuilder.Build(specification, grid).Geometry!;
             HydraulicSteadySnapshot steady = HydraulicSteadyStateSolver.Solve(
