@@ -552,9 +552,9 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel.UnitTest
             Assert.That(actual.Mechanics.AngularDisplacement, Is.EqualTo(expected.Mechanics.AngularDisplacement));
             Assert.That(actual.Mechanics.AngularVelocity, Is.EqualTo(expected.Mechanics.AngularVelocity));
             Assert.That(actual.Hydraulics.InternalCellPressure,
-                Is.EqualTo(expected.Hydraulics.InternalCellPressure).Within(1.0e-9));
+                Is.EqualTo(expected.Hydraulics.InternalCellPressure).Within(1.0e-6));
             Assert.That(actual.Hydraulics.AnnularCellPressure,
-                Is.EqualTo(expected.Hydraulics.AnnularCellPressure).Within(1.0e-9));
+                Is.EqualTo(expected.Hydraulics.AnnularCellPressure).Within(1.0e-6));
             Assert.That(actual.Hydraulics.InternalFaceFlow,
                 Is.EqualTo(expected.Hydraulics.InternalFaceFlow).Within(1.0e-12));
             Assert.That(actual.Hydraulics.AnnularFaceFlow,

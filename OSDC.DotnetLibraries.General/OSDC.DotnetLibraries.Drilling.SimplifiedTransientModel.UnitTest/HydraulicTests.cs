@@ -258,7 +258,8 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel.UnitTest
         [Test]
         public void DomainGrowthPreservesPvtStateAndAccountsMovingBoundaryMassWithoutAdvancingTime()
         {
-            SimulationSpecification specification = CreateGrowthSpecification();
+            SimulationSpecification specification = CreateGrowthSpecification(
+                liquidLevels: new LiquidLevelTrackingOptions(InitialInternalLiquidLevelDepth: -5.0));
             PreparedGrid grid = PreparedGridBuilder.Build(specification).Grid!;
             HydraulicGeometry initialGeometry = HydraulicGeometryBuilder.Build(specification, grid, 100.0).Geometry!;
             HydraulicSteadySnapshot steady = HydraulicSteadyStateSolver.Solve(
@@ -1310,7 +1311,9 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel.UnitTest
                     : null);
         }
 
-        private static SimulationSpecification CreateGrowthSpecification(IReadOnlyList<WellboreSection>? wellboreSections = null)
+        private static SimulationSpecification CreateGrowthSpecification(
+            IReadOnlyList<WellboreSection>? wellboreSections = null,
+            LiquidLevelTrackingOptions? liquidLevels = null)
         {
             const double blockPosition = 10.0;
             const double bitDepth = 95.0;
@@ -1324,7 +1327,8 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel.UnitTest
             HydraulicOptions hydraulics = HydraulicOptions.Default with
             {
                 BitPressureLossCoefficient = 1.0e8,
-                PressureTolerance = 1.0e-5
+                PressureTolerance = 1.0e-5,
+                LiquidLevels = liquidLevels
             };
             BitRockSpecification bitRock = new(
                 0.216,
