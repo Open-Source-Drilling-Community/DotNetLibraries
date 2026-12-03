@@ -309,6 +309,7 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
 
             Checkpoint checkpoint = CaptureCheckpoint();
             HydraulicGeometry oldGeometry = geometry_;
+            bool internalColumnWasFull = InternalLiquidColumnIsFull();
             double oldMass = TotalMass();
             double oldEnd = oldGeometry.Cells[^1].EndMeasuredDepth;
 
@@ -378,6 +379,14 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
             {
                 Restore(checkpoint);
                 return new HydraulicDomainRemapResult(CreateSnapshot(), validation);
+            }
+            // A domain rebuild redistributes the accepted full-column mass over a different
+            // grid. Keep the separate liquid-inventory tracker consistent with that remapped
+            // state; otherwise the next positive-flow step briefly enters partial-fill mode,
+            // reporting zero through-flow and atmospheric inlet pressure.
+            if (internalColumnWasFull)
+            {
+                trackedInternalLiquidMass_ = MassBelowLevel(InternalTopDepth(), isInternal: true);
             }
             RefreshLiquidLevels(annulusAutoFillEnabled_, countAutoFill: true);
             // Boundary pressures are face quantities. Preserve their accepted pre-remap values;

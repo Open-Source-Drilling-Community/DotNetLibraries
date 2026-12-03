@@ -280,6 +280,17 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel.UnitTest
             Assert.That(result.Snapshot.AnnularPressureAboveBit, Is.EqualTo(before.AnnularPressureAboveBit));
             Assert.That(result.Snapshot.InternalCellPressure.All(double.IsFinite), Is.True);
             Assert.That(result.Snapshot.AnnularCellPressure.All(double.IsFinite), Is.True);
+            double inletDepth = grownGeometry.ActiveLength - specification.Initialization.ActiveStringLength;
+            Assert.That(result.Snapshot.InternalLiquidLevelDepth,
+                Is.LessThanOrEqualTo(inletDepth + specification.Grid.LengthTolerance));
+
+            const double commandedFlow = 0.0001;
+            HydraulicTransientStepResult advanced = system.Advance(
+                0.1, new HydraulicTransientInputs(commandedFlow, 101325.0));
+            Assert.That(advanced.IsSuccess, Is.True, JoinIssues(advanced.Validation));
+            Assert.That(advanced.Snapshot.InternalFaceFlow[0],
+                Is.EqualTo(commandedFlow).Within(1.0e-12));
+            Assert.That(advanced.Snapshot.InletPressure, Is.GreaterThan(101325.0));
         }
 
         [Test]
