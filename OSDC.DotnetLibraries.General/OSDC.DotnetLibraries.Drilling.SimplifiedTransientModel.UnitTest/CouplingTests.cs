@@ -275,6 +275,9 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel.UnitTest
             Assert.That(filling.Snapshot.Hydraulics.InternalLiquidLevelDepth, Is.GreaterThan(-50.0));
             Assert.That(filling.Snapshot.Hydraulics.InletPressure,
                 Is.EqualTo(atmosphericPressure).Within(1.0e-9));
+            Assert.That(filling.Snapshot.Hydraulics.AppliedInletFlowRate,
+                Is.EqualTo(0.001).Within(1.0e-12));
+            Assert.That(filling.Snapshot.Hydraulics.InternalFaceFlow[0], Is.Zero.Within(1.0e-12));
             Assert.That(filling.Snapshot.Hydraulics.AnnularLiquidLevelDepth,
                 Is.EqualTo(0.0).Within(1.0e-9));
         }

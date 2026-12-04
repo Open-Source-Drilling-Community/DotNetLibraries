@@ -72,7 +72,8 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
         IReadOnlyList<double>? AnnularGelStrength = null,
         InternalFillConfirmationMode InternalFillConfirmation = InternalFillConfirmationMode.ModelPredicted,
         double UnresolvedInternalFillVolume = 0.0,
-        double CumulativeInternalFillCorrectionVolume = 0.0);
+        double CumulativeInternalFillCorrectionVolume = 0.0,
+        double AppliedInletFlowRate = double.NaN);
 
     public sealed record HydraulicTransientStepResult(
         HydraulicTransientSnapshot Snapshot,
@@ -141,6 +142,7 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
         private InternalFillConfirmationMode internalFillConfirmation_;
         private double unresolvedInternalFillVolume_;
         private double cumulativeInternalFillCorrectionVolume_;
+        private double appliedInletFlowRate_;
 
         public HydraulicTransientSystem(
             SimulationSpecification specification,
@@ -194,6 +196,7 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
             }
             internalFlow_ = Enumerable.Repeat(initialState.VolumetricFlowRate, count + 1).ToArray();
             annularFlow_ = Enumerable.Repeat(-initialState.VolumetricFlowRate, count + 1).ToArray();
+            appliedInletFlowRate_ = initialState.VolumetricFlowRate;
             inletPressure_ = initialState.InletPressure;
             internalBitPressure_ = initialState.InternalPressureAboveBit;
             annularBitPressure_ = initialState.AnnularPressureAboveBit;
@@ -257,6 +260,7 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
             {
                 inletPressure_ = liquidLevelOptions_.FreeSurfacePressure;
                 Array.Fill(internalFlow_, 0.0);
+                appliedInletFlowRate_ = 0.0;
             }
         }
 
@@ -787,6 +791,7 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
                 (internalFillConfirmation == InternalFillConfirmationMode.AwaitingPressureConfirmation ||
                  !InternalLiquidColumnIsFull()))
             {
+                appliedInletFlowRate_ = inletFlow;
                 AdvancePartialInternalFill(timeStep, inletFlow, annulusAutoFill, axialWall, angularWall);
                 return true;
             }
@@ -996,6 +1001,7 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
             }
 
             internalFlow_ = newInternalFlow;
+            appliedInletFlowRate_ = internalFlow_[0];
             annularFlow_ = newAnnularFlow;
             internalMass_ = newInternalMass;
             annularMass_ = newAnnularMass;
@@ -1650,7 +1656,8 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
                     .Select(index => Rheology(false, index, annularPressure_[index], AnnularTemperature(index), 1.0).YieldStress).ToArray()),
                 internalFillConfirmation_,
                 unresolvedInternalFillVolume_,
-                cumulativeInternalFillCorrectionVolume_);
+                cumulativeInternalFillCorrectionVolume_,
+                appliedInletFlowRate_);
         }
 
         private double TotalMass() => internalMass_.Sum() + annularMass_.Sum();
@@ -2204,7 +2211,8 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
                 cumulativeAnnularAutoFillVolume_,
                 internalFillConfirmation_,
                 unresolvedInternalFillVolume_,
-                cumulativeInternalFillCorrectionVolume_);
+                cumulativeInternalFillCorrectionVolume_,
+                appliedInletFlowRate_);
         }
 
         private void Restore(Checkpoint checkpoint)
@@ -2259,6 +2267,7 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
             internalFillConfirmation_ = checkpoint.InternalFillConfirmation;
             unresolvedInternalFillVolume_ = checkpoint.UnresolvedInternalFillVolume;
             cumulativeInternalFillCorrectionVolume_ = checkpoint.CumulativeInternalFillCorrectionVolume;
+            appliedInletFlowRate_ = checkpoint.AppliedInletFlowRate;
         }
 
         private static double[] CopyOrZero(IReadOnlyList<double>? values, int count) => values?.ToArray() ?? new double[count];
@@ -2445,6 +2454,7 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
             double CumulativeAnnularAutoFillVolume,
             InternalFillConfirmationMode InternalFillConfirmation,
             double UnresolvedInternalFillVolume,
-            double CumulativeInternalFillCorrectionVolume);
+            double CumulativeInternalFillCorrectionVolume,
+            double AppliedInletFlowRate);
     }
 }
