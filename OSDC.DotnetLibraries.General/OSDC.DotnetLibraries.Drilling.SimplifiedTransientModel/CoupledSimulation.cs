@@ -4,6 +4,9 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
         double MaximumMechanicalTimeStep = 0.01,
         double MaximumUnremappedBitAdvance = 0.0)
     {
+        public double HydraulicLoadCorrectorRelativeTolerance { get; init; } = 1.0e-4;
+        public double MaximumHydraulicMechanicalCouplingTimeStep { get; init; } = 0.01;
+
         public ValidationResult Validate()
         {
             ValidationResult result = new();
@@ -14,6 +17,18 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
             if (!ValidationNumbers.IsFinite(MaximumUnremappedBitAdvance) || MaximumUnremappedBitAdvance < 0.0)
             {
                 result.AddError("COUPLING_DOMAIN_REMAP_DISTANCE", "Maximum unremapped bit advance must be finite and nonnegative in m.");
+            }
+            if (!ValidationNumbers.IsFinite(HydraulicLoadCorrectorRelativeTolerance) ||
+                HydraulicLoadCorrectorRelativeTolerance < 0.0)
+            {
+                result.AddError("COUPLING_HYDRAULIC_LOAD_CORRECTOR_TOLERANCE",
+                    "The hydraulic-load corrector relative tolerance must be finite and nonnegative.");
+            }
+            if (!ValidationNumbers.IsFinite(MaximumHydraulicMechanicalCouplingTimeStep) ||
+                MaximumHydraulicMechanicalCouplingTimeStep <= 0.0)
+            {
+                result.AddError("COUPLING_HYDRAULIC_MECHANICAL_TIME_STEP",
+                    "The maximum hydraulic-mechanical coupling time step must be finite and positive in s.");
             }
             return result;
         }
@@ -488,8 +503,8 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
     }
 
     /// <summary>
-    /// Loose multirate mechanics, MSE bit-rock, cuttings-transport, and hydraulics scheduler with
-    /// conservative domain growth. The complete synchronization interval is atomic.
+    /// Predictor-corrected multirate mechanics, bit-rock, cuttings-transport, and hydraulics
+    /// scheduler with conservative domain growth. The complete synchronization interval is atomic.
     /// </summary>
     public sealed class CoupledSimulation
     {
@@ -963,6 +978,116 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
 
         private CoupledStepResult AdvanceCore(double timeStep, CoupledStepInputs inputs)
         {
+            if (!ValidationNumbers.IsFinite(timeStep) || timeStep <= 0.0 ||
+                timeStep <= options_.MaximumHydraulicMechanicalCouplingTimeStep)
+            {
+                return AdvanceCorrectedInterval(timeStep, inputs);
+            }
+            if (specification_.Mechanics.DynamicsMode == MechanicalDynamicsMode.Disabled)
+            {
+                return AdvancePass(timeStep, inputs, null);
+            }
+
+            object mechanicalCheckpoint = mechanics_.CaptureState();
+            object hydraulicCheckpoint = hydraulics_.CaptureState();
+            object? bitCheckpoint = bitRock_?.CaptureState();
+            object? cuttingsCheckpoint = cuttings_?.CaptureState();
+            HydraulicGeometry geometryCheckpoint = hydraulicGeometry_;
+            double bottomDisplacementCheckpoint = initialBottomAxialDisplacement_;
+            PerformanceCounters performanceCheckpoint = CapturePerformanceCounters();
+            MechanicalSnapshot initialMechanical = mechanics_.GetSnapshot();
+            HydraulicTransientSnapshot initialHydraulics = hydraulics_.GetSnapshot();
+
+            CoupledStepResult outerPredictor = AdvancePass(timeStep, inputs, null);
+            if (!outerPredictor.IsSuccess || !RequiresHydraulicLoadCorrection(
+                    initialMechanical, initialHydraulics, geometryCheckpoint,
+                    outerPredictor.Snapshot.Hydraulics, hydraulicGeometry_, inputs.AnnularOutletPressure))
+            {
+                return outerPredictor;
+            }
+            PerformanceCounters predictorWork = CapturePerformanceCounters();
+            RestoreInterval(mechanicalCheckpoint, hydraulicCheckpoint, bitCheckpoint,
+                geometryCheckpoint, cuttingsCheckpoint);
+            initialBottomAxialDisplacement_ = bottomDisplacementCheckpoint;
+            RestorePerformanceCounters(performanceCheckpoint);
+
+            ValidationResult validation = new();
+            int intervalCount = (int)System.Math.Ceiling(
+                timeStep / options_.MaximumHydraulicMechanicalCouplingTimeStep);
+            double interval = timeStep / intervalCount;
+            int mechanicalSubsteps = 0;
+            int hydraulicSubsteps = 0;
+            int bitIterations = 0;
+            int cuttingsSubsteps = 0;
+            CoupledStepResult? accepted = null;
+            for (int index = 0; index < intervalCount; index++)
+            {
+                accepted = AdvanceCorrectedInterval(interval, inputs);
+                validation.Merge(accepted.Validation);
+                mechanicalSubsteps += accepted.MechanicalSubsteps;
+                hydraulicSubsteps += accepted.HydraulicSubsteps;
+                bitIterations += accepted.BitIterations;
+                cuttingsSubsteps += accepted.CuttingsSubsteps;
+                if (!accepted.IsSuccess)
+                {
+                    RestoreInterval(mechanicalCheckpoint, hydraulicCheckpoint, bitCheckpoint,
+                        geometryCheckpoint, cuttingsCheckpoint);
+                    initialBottomAxialDisplacement_ = bottomDisplacementCheckpoint;
+                    RestorePerformanceCounters(performanceCheckpoint);
+                    return new CoupledStepResult(GetSnapshot(), validation, mechanicalSubsteps,
+                        hydraulicSubsteps, bitIterations, cuttingsSubsteps);
+                }
+            }
+            AddPredictorWork(performanceCheckpoint, predictorWork);
+            return new CoupledStepResult(accepted!.Snapshot, validation, mechanicalSubsteps,
+                hydraulicSubsteps, bitIterations, cuttingsSubsteps);
+        }
+
+        private CoupledStepResult AdvanceCorrectedInterval(double timeStep, CoupledStepInputs inputs)
+        {
+            if (specification_.Mechanics.DynamicsMode == MechanicalDynamicsMode.Disabled)
+            {
+                return AdvancePass(timeStep, inputs, null);
+            }
+
+            object mechanicalCheckpoint = mechanics_.CaptureState();
+            object hydraulicCheckpoint = hydraulics_.CaptureState();
+            object? bitCheckpoint = bitRock_?.CaptureState();
+            object? cuttingsCheckpoint = cuttings_?.CaptureState();
+            HydraulicGeometry geometryCheckpoint = hydraulicGeometry_;
+            double bottomDisplacementCheckpoint = initialBottomAxialDisplacement_;
+            PerformanceCounters performanceCheckpoint = CapturePerformanceCounters();
+            MechanicalSnapshot initialMechanical = mechanics_.GetSnapshot();
+            HydraulicTransientSnapshot initialHydraulics = hydraulics_.GetSnapshot();
+
+            CoupledStepResult predictor = AdvancePass(timeStep, inputs, null);
+            if (!predictor.IsSuccess || !RequiresHydraulicLoadCorrection(
+                    initialMechanical, initialHydraulics, geometryCheckpoint,
+                    predictor.Snapshot.Hydraulics, hydraulicGeometry_, inputs.AnnularOutletPressure))
+            {
+                return predictor;
+            }
+
+            HydraulicLoadPrediction prediction = new(predictor.Snapshot.Hydraulics, hydraulicGeometry_);
+            PerformanceCounters predictorWork = CapturePerformanceCounters();
+            RestoreInterval(mechanicalCheckpoint, hydraulicCheckpoint, bitCheckpoint,
+                geometryCheckpoint, cuttingsCheckpoint);
+            initialBottomAxialDisplacement_ = bottomDisplacementCheckpoint;
+            RestorePerformanceCounters(performanceCheckpoint);
+
+            CoupledStepResult corrected = AdvancePass(timeStep, inputs, prediction);
+            if (corrected.IsSuccess)
+            {
+                AddPredictorWork(performanceCheckpoint, predictorWork);
+            }
+            return corrected;
+        }
+
+        private CoupledStepResult AdvancePass(
+            double timeStep,
+            CoupledStepInputs inputs,
+            HydraulicLoadPrediction? hydraulicLoadPrediction)
+        {
             ArgumentNullException.ThrowIfNull(inputs);
             ValidationResult validation = new();
             if (!Enum.IsDefined(inputs.SlipsBoundary) ||
@@ -1078,6 +1203,15 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
                 MechanicalCouplingLoads loads = CouplingMapper.BuildMechanicalLoads(
                     specification_, mechanics_.Mesh, currentMechanical, hydraulicGeometry_, hydraulicSnapshot,
                     inputs.AnnularOutletPressure);
+                if (hydraulicLoadPrediction is not null)
+                {
+                    MechanicalCouplingLoads predictedLoads = CouplingMapper.BuildMechanicalLoads(
+                        specification_, mechanics_.Mesh, currentMechanical,
+                        hydraulicLoadPrediction.Geometry, hydraulicLoadPrediction.Hydraulics,
+                        inputs.AnnularOutletPressure);
+                    double correctorFraction = (step + 0.5) / mechanicalSubsteps;
+                    loads = InterpolateLoads(loads, predictedLoads, correctorFraction);
+                }
                 if (bitRock_ != null && bitRock_.GetSnapshot().IsOnBottom)
                 {
                     OnBottomStepResult bitResult = OnBottomCoupling.Advance(
@@ -1313,5 +1447,106 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
             }
             hydraulicGeometry_ = geometryCheckpoint;
         }
+
+        private bool RequiresHydraulicLoadCorrection(
+            MechanicalSnapshot mechanics,
+            HydraulicTransientSnapshot initialHydraulics,
+            HydraulicGeometry initialGeometry,
+            HydraulicTransientSnapshot predictedHydraulics,
+            HydraulicGeometry predictedGeometry,
+            double annularOutletPressure)
+        {
+            MechanicalCouplingLoads initial = CouplingMapper.BuildMechanicalLoads(
+                specification_, mechanics_.Mesh, mechanics, initialGeometry, initialHydraulics,
+                annularOutletPressure);
+            MechanicalCouplingLoads predicted = CouplingMapper.BuildMechanicalLoads(
+                specification_, mechanics_.Mesh, mechanics, predictedGeometry, predictedHydraulics,
+                annularOutletPressure);
+            double scale = 1.0;
+            double difference = 0.0;
+            for (int index = 0; index < initial.ExternalAxialForces.Count; index++)
+            {
+                scale = System.Math.Max(scale, System.Math.Max(
+                    System.Math.Abs(initial.ExternalAxialForces[index]),
+                    System.Math.Abs(predicted.ExternalAxialForces[index])));
+                difference = System.Math.Max(difference, System.Math.Abs(
+                    predicted.ExternalAxialForces[index] - initial.ExternalAxialForces[index]));
+                scale = System.Math.Max(scale, System.Math.Max(
+                    System.Math.Abs(initial.ContactNormalForces[index]),
+                    System.Math.Abs(predicted.ContactNormalForces[index])));
+                difference = System.Math.Max(difference, System.Math.Abs(
+                    predicted.ContactNormalForces[index] - initial.ContactNormalForces[index]));
+            }
+            return difference > System.Math.Max(
+                1.0, options_.HydraulicLoadCorrectorRelativeTolerance * scale);
+        }
+
+        private static MechanicalCouplingLoads InterpolateLoads(
+            MechanicalCouplingLoads initial,
+            MechanicalCouplingLoads predicted,
+            double fraction)
+        {
+            double[] axial = new double[initial.ExternalAxialForces.Count];
+            double[] normal = new double[initial.ContactNormalForces.Count];
+            for (int index = 0; index < axial.Length; index++)
+            {
+                axial[index] = initial.ExternalAxialForces[index] + fraction *
+                    (predicted.ExternalAxialForces[index] - initial.ExternalAxialForces[index]);
+                normal[index] = initial.ContactNormalForces[index] + fraction *
+                    (predicted.ContactNormalForces[index] - initial.ContactNormalForces[index]);
+            }
+            return new MechanicalCouplingLoads(axial, normal);
+        }
+
+        private PerformanceCounters CapturePerformanceCounters() => new(
+            successfulSteps_, accumulatedMechanicalSubsteps_, accumulatedBitIterations_,
+            accumulatedHydraulicSubsteps_, accumulatedCuttingsSubsteps_, mechanicalTicks_,
+            geometryTicks_, cuttingsTicks_, hydraulicsTicks_, snapshotTicks_, totalTicks_);
+
+        private void RestorePerformanceCounters(PerformanceCounters counters)
+        {
+            successfulSteps_ = counters.SuccessfulSteps;
+            accumulatedMechanicalSubsteps_ = counters.MechanicalSubsteps;
+            accumulatedBitIterations_ = counters.BitIterations;
+            accumulatedHydraulicSubsteps_ = counters.HydraulicSubsteps;
+            accumulatedCuttingsSubsteps_ = counters.CuttingsSubsteps;
+            mechanicalTicks_ = counters.MechanicalTicks;
+            geometryTicks_ = counters.GeometryTicks;
+            cuttingsTicks_ = counters.CuttingsTicks;
+            hydraulicsTicks_ = counters.HydraulicsTicks;
+            snapshotTicks_ = counters.SnapshotTicks;
+            totalTicks_ = counters.TotalTicks;
+        }
+
+        private void AddPredictorWork(PerformanceCounters before, PerformanceCounters after)
+        {
+            accumulatedMechanicalSubsteps_ += after.MechanicalSubsteps - before.MechanicalSubsteps;
+            accumulatedBitIterations_ += after.BitIterations - before.BitIterations;
+            accumulatedHydraulicSubsteps_ += after.HydraulicSubsteps - before.HydraulicSubsteps;
+            accumulatedCuttingsSubsteps_ += after.CuttingsSubsteps - before.CuttingsSubsteps;
+            mechanicalTicks_ += after.MechanicalTicks - before.MechanicalTicks;
+            geometryTicks_ += after.GeometryTicks - before.GeometryTicks;
+            cuttingsTicks_ += after.CuttingsTicks - before.CuttingsTicks;
+            hydraulicsTicks_ += after.HydraulicsTicks - before.HydraulicsTicks;
+            snapshotTicks_ += after.SnapshotTicks - before.SnapshotTicks;
+            totalTicks_ += after.TotalTicks - before.TotalTicks;
+        }
+
+        private sealed record HydraulicLoadPrediction(
+            HydraulicTransientSnapshot Hydraulics,
+            HydraulicGeometry Geometry);
+
+        private sealed record PerformanceCounters(
+            long SuccessfulSteps,
+            long MechanicalSubsteps,
+            long BitIterations,
+            long HydraulicSubsteps,
+            long CuttingsSubsteps,
+            long MechanicalTicks,
+            long GeometryTicks,
+            long CuttingsTicks,
+            long HydraulicsTicks,
+            long SnapshotTicks,
+            long TotalTicks);
     }
 }

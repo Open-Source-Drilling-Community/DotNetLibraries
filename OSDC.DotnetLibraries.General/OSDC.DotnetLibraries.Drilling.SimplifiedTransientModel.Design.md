@@ -792,16 +792,17 @@ Defaults shall be centralized, versioned, and included in calculation diagnostic
 
 ### Coupling order
 
-The solver shall use loose, multirate coupling:
+The solver shall use adaptive predictor-corrector multirate coupling:
 
 1. Advance mechanics using the most recent hydraulic pressure and density fields.
 2. Evaluate bit contact, bit reactions, ROP, and domain growth.
 3. Conservatively remap suspended cuttings and deposited bed, then remap fluid density onto the same rebuilt domain while accounting for moving-boundary fluid mass transfer.
 4. Advance cuttings transport using the current hydraulic field and drilled-rock source, unless transport is frozen for warm-up.
 5. Update bed-reduced equivalent annular geometry and advance hydraulics using updated wall motion and the current fixed or transient temperatures.
-6. Exchange the accepted pressure, density, flow, transport, and bit states at the synchronization boundary.
+6. Compare the starting and predicted hydraulic loads. When their relative change exceeds the configured tolerance, restore the synchronization boundary and repeat the interval while interpolating hydraulic mechanical loads from the starting state to the predicted state.
+7. Exchange the corrected pressure, density, flow, transport, and bit states at the synchronization boundary.
 
-An optional coupling iteration may repeat mechanics and hydraulics within a synchronization step when pressure-force or surge/swab changes exceed configured thresholds.
+Caller intervals larger than the configured maximum hydraulic-mechanical coupling interval are partitioned internally. The entire caller interval remains atomic even though it contains several corrected synchronization intervals. Predictor work is included in performance diagnostics but does not count as another accepted external state.
 
 ### Numerical methods
 

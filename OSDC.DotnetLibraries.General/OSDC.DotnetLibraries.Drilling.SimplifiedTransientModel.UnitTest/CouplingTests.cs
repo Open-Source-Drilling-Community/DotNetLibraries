@@ -208,6 +208,29 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel.UnitTest
         }
 
         [Test]
+        public void HydraulicLoadPredictorCorrectorImprovesFlowRampTimeStepConvergence()
+        {
+            RampMetrics correctedCoarse = RunFlowRamp(0.10, 1.0e-4);
+            RampMetrics correctedFine = RunFlowRamp(0.05, 1.0e-4);
+            RampMetrics uncorrectedCoarse = RunFlowRamp(0.10, double.MaxValue);
+
+            double correctedDifference = System.Math.Abs(
+                correctedCoarse.MaximumHookLoadExcursion - correctedFine.MaximumHookLoadExcursion);
+            double uncorrectedDifference = System.Math.Abs(
+                uncorrectedCoarse.MaximumHookLoadExcursion - correctedFine.MaximumHookLoadExcursion);
+            TestContext.WriteLine(
+                $"corrected dt=0.10 {correctedCoarse.MaximumHookLoadExcursion:R}, " +
+                $"corrected dt=0.05 {correctedFine.MaximumHookLoadExcursion:R}, " +
+                $"uncorrected dt=0.10 {uncorrectedCoarse.MaximumHookLoadExcursion:R}");
+
+            Assert.That(correctedCoarse.CorrectorMechanicalWork,
+                Is.GreaterThan(correctedCoarse.AcceptedMechanicalWork));
+            Assert.That(correctedDifference, Is.LessThan(uncorrectedDifference));
+            Assert.That(correctedDifference / System.Math.Max(correctedFine.MaximumHookLoadExcursion, 1.0),
+                Is.LessThan(0.10));
+        }
+
+        [Test]
         public void AddedStandExtendsInternalCapacityWithoutFillingItOrRaisingAnnularLevel()
         {
             const double addedLength = 40.0;
@@ -654,6 +677,45 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel.UnitTest
             Assert.That(actual.Cuttings?.SolidVolumeResidual, Is.EqualTo(expected.Cuttings?.SolidVolumeResidual));
         }
 
+        private static RampMetrics RunFlowRamp(
+            double timeStep,
+            double hydraulicLoadCorrectorRelativeTolerance)
+        {
+            ModelParts parts = CreateParts(0.0);
+            CoupledSimulation simulation = new(
+                parts.Specification,
+                parts.Mechanics,
+                parts.Hydraulics,
+                parts.HydraulicGeometry,
+                new CouplingOptions(0.005)
+                {
+                    HydraulicLoadCorrectorRelativeTolerance = hydraulicLoadCorrectorRelativeTolerance
+                });
+            double initialHookLoad = simulation.GetSnapshot().Mechanics.TopForce;
+            double maximumExcursion = 0.0;
+            int acceptedMechanicalWork = 0;
+            const double initialFlow = 0.0001;
+            const double targetFlow = 0.0010;
+            const double rampDuration = 1.0;
+            const double duration = 2.0;
+            for (double time = 0.0; time < duration - 1.0e-12; time += timeStep)
+            {
+                double nextTime = System.Math.Min(duration, time + timeStep);
+                double fraction = System.Math.Min(1.0, nextTime / rampDuration);
+                double flow = initialFlow + fraction * (targetFlow - initialFlow);
+                CoupledStepResult result = simulation.Advance(
+                    nextTime - time,
+                    new CoupledStepInputs(0.0, 0.0, flow, 101325.0));
+                Assert.That(result.IsSuccess, Is.True, JoinIssues(result.Validation));
+                acceptedMechanicalWork += result.MechanicalSubsteps;
+                maximumExcursion = System.Math.Max(maximumExcursion,
+                    System.Math.Abs(result.Snapshot.Mechanics.TopForce - initialHookLoad));
+            }
+            CoupledPerformanceSnapshot performance = simulation.GetPerformanceSnapshot();
+            return new RampMetrics(maximumExcursion, acceptedMechanicalWork,
+                performance.MechanicalSubsteps);
+        }
+
         private static ModelParts CreateParts(
             double inclination,
             AnnularPressureLossModel annularPressureLossModel = AnnularPressureLossModel.ResultantConcentric,
@@ -857,5 +919,10 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel.UnitTest
             HydraulicGeometry HydraulicGeometry,
             MechanicalSystem Mechanics,
             HydraulicTransientSystem Hydraulics);
+
+        private sealed record RampMetrics(
+            double MaximumHookLoadExcursion,
+            long AcceptedMechanicalWork,
+            long CorrectorMechanicalWork);
     }
 }
