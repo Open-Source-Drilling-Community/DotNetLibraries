@@ -634,6 +634,23 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
         public CoupledSimulation Fork() => CreateFork(CaptureCheckpoint());
 
         /// <summary>
+        /// Atomically captures the current state and creates an independent simulation using the
+        /// requested execution modes. Distributed mechanical, hydraulic, bit-rock, and cuttings
+        /// state is preserved. Transient-only hydraulic auxiliaries are omitted when steady
+        /// hydraulics is requested, and transient heat transfer can be frozen at the configured
+        /// fixed-temperature profiles.
+        /// </summary>
+        public CoupledSimulation ForkWithExecutionModes(
+            MechanicalDynamicsMode mechanicalDynamicsMode,
+            HydraulicDynamicsMode hydraulicDynamicsMode,
+            bool freezeTemperatureProfiles = true) =>
+            CreateProjectedFork(
+                CaptureCheckpoint(),
+                mechanicalDynamicsMode,
+                hydraulicDynamicsMode,
+                freezeTemperatureProfiles);
+
+        /// <summary>
         /// Creates an independent simulation from a previously captured checkpoint. Reusing one
         /// checkpoint creates deterministic scenario branches from the same synchronization boundary.
         /// </summary>
@@ -659,6 +676,104 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
                     "The captured simulation checkpoint could not initialize a compatible fork: " +
                     string.Join(" ", restored.Issues.Select(issue => $"{issue.Code}: {issue.Message}")));
             }
+            return fork;
+        }
+
+        /// <summary>
+        /// Creates a topology-compatible scenario branch while projecting its execution modes.
+        /// This is intended for multi-fidelity forecasts that retain conservative material state
+        /// but replace expensive near-term dynamics with steady approximations farther ahead.
+        /// </summary>
+        public static CoupledSimulation CreateProjectedFork(
+            CoupledSimulationCheckpoint checkpoint,
+            MechanicalDynamicsMode mechanicalDynamicsMode,
+            HydraulicDynamicsMode hydraulicDynamicsMode,
+            bool freezeTemperatureProfiles = true)
+        {
+            ArgumentNullException.ThrowIfNull(checkpoint);
+            if (!Enum.IsDefined(mechanicalDynamicsMode))
+            {
+                throw new ArgumentOutOfRangeException(nameof(mechanicalDynamicsMode));
+            }
+            if (!Enum.IsDefined(hydraulicDynamicsMode))
+            {
+                throw new ArgumentOutOfRangeException(nameof(hydraulicDynamicsMode));
+            }
+
+            SimulationSpecification source = checkpoint.Specification;
+            SimulationCalibration projectedCalibration = checkpoint.Calibration with
+            {
+                FullWellGel = hydraulicDynamicsMode == HydraulicDynamicsMode.Transient
+                    ? checkpoint.Calibration.FullWellGel
+                    : null
+            };
+            HydraulicOptions hydraulics = source.Hydraulics with
+            {
+                DynamicsMode = hydraulicDynamicsMode,
+                SubBitGelPressure = hydraulicDynamicsMode == HydraulicDynamicsMode.Transient
+                    ? source.Hydraulics.SubBitGelPressure
+                    : null,
+                FullWellGel = hydraulicDynamicsMode == HydraulicDynamicsMode.Transient
+                    ? source.Hydraulics.FullWellGel
+                    : null
+            };
+            SimulationSpecification projectedSpecification = new(
+                source.Initialization,
+                source.Grid,
+                source.DrillStringSections,
+                source.WellboreSections,
+                source.Trajectory,
+                source.Temperatures,
+                source.Pvt,
+                source.Rheology,
+                source.OperatingRange,
+                source.Mechanics with { DynamicsMode = mechanicalDynamicsMode },
+                hydraulics,
+                source.BitRock,
+                source.Cuttings,
+                source.DetournayBitRock,
+                source.FloatValve,
+                freezeTemperatureProfiles ? null : source.HeatTransfer,
+                hydraulicDynamicsMode == HydraulicDynamicsMode.Transient
+                    ? source.MudPropertyVariation
+                    : null,
+                projectedCalibration);
+            ValidationResult validation = SimulationValidator.Validate(projectedSpecification);
+            validation.Merge(projectedCalibration.Validate(projectedSpecification));
+            if (!validation.IsValid)
+            {
+                throw new ArgumentException(
+                    "The projected execution modes are incompatible with the captured simulation: " +
+                    string.Join(" ", validation.Issues.Select(issue => $"{issue.Code}: {issue.Message}")),
+                    nameof(checkpoint));
+            }
+
+            MechanicalSystem mechanics = new(checkpoint.MechanicalMesh, projectedSpecification.Mechanics);
+            HydraulicTransientSystem hydraulicSystem = new(
+                projectedSpecification,
+                checkpoint.HydraulicGeometry,
+                CreateHydraulicSeed(checkpoint));
+            CoupledSimulation fork = new(
+                projectedSpecification,
+                mechanics,
+                hydraulicSystem,
+                checkpoint.HydraulicGeometry,
+                checkpoint.CouplingOptions,
+                onBottomOptions: checkpoint.OnBottomOptions);
+
+            mechanics.RestoreState(checkpoint.MechanicalState);
+            hydraulicSystem.RestoreState(checkpoint.HydraulicState);
+            if (fork.bitRock_ != null && checkpoint.BitState != null)
+            {
+                fork.bitRock_.RestoreState(checkpoint.BitState);
+            }
+            if (fork.cuttings_ != null && checkpoint.CuttingsState != null)
+            {
+                fork.cuttings_.RestoreState(checkpoint.CuttingsState);
+            }
+            fork.calibration_ = projectedCalibration;
+            fork.preparedGrid_ = checkpoint.PreparedGrid;
+            fork.initialBottomAxialDisplacement_ = checkpoint.InitialBottomAxialDisplacement;
             return fork;
         }
 

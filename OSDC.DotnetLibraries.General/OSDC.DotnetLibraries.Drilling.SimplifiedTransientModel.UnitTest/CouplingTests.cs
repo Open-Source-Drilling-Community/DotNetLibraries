@@ -573,6 +573,40 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel.UnitTest
         }
 
         [Test]
+        public void ProjectedForkChangesExecutionModesAndPreservesMaterialState()
+        {
+            ModelParts parts = CreateDrillingParts(includeCuttings: true);
+            CoupledSimulation live = new(
+                parts.Specification,
+                parts.Mechanics,
+                parts.Hydraulics,
+                parts.HydraulicGeometry,
+                new CouplingOptions(0.01, 0.001),
+                onBottomOptions: new OnBottomCouplingOptions(MaximumIterations: 60));
+
+            CoupledSnapshot source = live.GetSnapshot();
+            CoupledSimulation projected = live.ForkWithExecutionModes(
+                MechanicalDynamicsMode.SteadyState,
+                HydraulicDynamicsMode.SteadyState);
+            CoupledSimulationCheckpoint projectedCheckpoint = projected.CaptureCheckpoint();
+            CoupledSnapshot projectedStart = projected.GetSnapshot();
+
+            Assert.That(projectedCheckpoint.Specification.Mechanics.DynamicsMode,
+                Is.EqualTo(MechanicalDynamicsMode.SteadyState));
+            Assert.That(projectedCheckpoint.Specification.Hydraulics.DynamicsMode,
+                Is.EqualTo(HydraulicDynamicsMode.SteadyState));
+            Assert.That(projectedCheckpoint.Specification.HeatTransfer, Is.Null);
+            Assert.That(projectedStart.Time, Is.EqualTo(source.Time).Within(1.0e-12));
+            Assert.That(projectedStart.Cuttings!.SuspendedVolumeFraction,
+                Is.EqualTo(source.Cuttings!.SuspendedVolumeFraction));
+            Assert.That(projectedStart.Cuttings.DepositedBedArea,
+                Is.EqualTo(source.Cuttings.DepositedBedArea));
+            Assert.That(projectedStart.Hydraulics.TotalFluidMass,
+                Is.EqualTo(source.Hydraulics.TotalFluidMass).Within(1.0e-9));
+            Assert.That(live.GetSnapshot().Time, Is.EqualTo(source.Time).Within(1.0e-12));
+        }
+
+        [Test]
         public void ForksFromOneCheckpointProduceDeterministicBranches()
         {
             ModelParts parts = CreateParts(0.0);

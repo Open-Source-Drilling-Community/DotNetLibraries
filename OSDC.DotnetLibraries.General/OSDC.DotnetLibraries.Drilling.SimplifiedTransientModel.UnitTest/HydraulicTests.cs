@@ -859,6 +859,31 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel.UnitTest
         }
 
         [Test]
+        public void SteadyHydraulicsReportsTheCurrentlyAppliedInletFlow()
+        {
+            const double initialFlow = 0.0001;
+            const double changedFlow = 0.0002;
+            const double atmosphericPressure = 101325.0;
+            SimulationSpecification specification = CreateSpecification(includeSteadyHydraulics: true);
+            HydraulicGeometry geometry = HydraulicGeometryBuilder.Build(
+                specification, PreparedGridBuilder.Build(specification).Grid!).Geometry!;
+            HydraulicSteadySnapshot steady = HydraulicSteadyStateSolver.Solve(
+                specification, geometry,
+                new HydraulicSteadyInputs(initialFlow, atmosphericPressure)).Snapshot!;
+            HydraulicTransientSystem system = new(specification, geometry, steady);
+
+            HydraulicTransientStepResult changed = system.Advance(
+                0.25, new HydraulicTransientInputs(changedFlow, atmosphericPressure));
+            HydraulicTransientStepResult stopped = system.Advance(
+                0.25, new HydraulicTransientInputs(0.0, atmosphericPressure));
+
+            Assert.That(changed.IsSuccess, Is.True, JoinIssues(changed.Validation));
+            Assert.That(changed.Snapshot.AppliedInletFlowRate, Is.EqualTo(changedFlow));
+            Assert.That(stopped.IsSuccess, Is.True, JoinIssues(stopped.Validation));
+            Assert.That(stopped.Snapshot.AppliedInletFlowRate, Is.Zero);
+        }
+
+        [Test]
         public void FloatValveSeparatesItsPressureDifferenceFromTheBitNozzleDrop()
         {
             FloatValveResult closed = FloatValve.Apply(10.0e6, 10.1e6, 100.0, -0.001);

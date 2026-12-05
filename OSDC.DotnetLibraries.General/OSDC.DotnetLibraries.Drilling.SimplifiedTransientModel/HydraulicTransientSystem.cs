@@ -709,6 +709,11 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
                 ApplySteadyState(steady.Snapshot!);
             }
 
+            // The steady solver applies the requested boundary immediately. Keep the
+            // command-feedback channel consistent with that solved state; otherwise a
+            // transient-to-steady projection continues to report the last transient
+            // inlet flow even after a pump command changes.
+            appliedInletFlowRate_ = inputs.InletVolumetricFlowRate;
             time_ += timeStep;
             cumulativeBoundaryMass_ = TotalMass() - initialMass_;
             AdvanceLiquidInventories(
