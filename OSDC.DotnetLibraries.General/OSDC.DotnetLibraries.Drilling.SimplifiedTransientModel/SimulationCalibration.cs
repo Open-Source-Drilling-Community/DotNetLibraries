@@ -352,7 +352,10 @@ public sealed record SimulationCalibration(
             reference.WellboreSections, reference.Trajectory, reference.Temperatures,
             reference.Pvt, reference.Rheology, reference.OperatingRange,
             mechanics, hydraulics, mse, reference.Cuttings, detournay,
-            reference.FloatValve, reference.HeatTransfer, reference.MudPropertyVariation, this);
+            reference.FloatValve, reference.HeatTransfer, reference.MudPropertyVariation, this,
+            reference.LedgeIncident,
+            reference.BoreholeWashout,
+            reference.BoreholeCollapse);
     }
 
     private IReadOnlyList<DrillStringSection> ApplyStringMass(SimulationSpecification reference)

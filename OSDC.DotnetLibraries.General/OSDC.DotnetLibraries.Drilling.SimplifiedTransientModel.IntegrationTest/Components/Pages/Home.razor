@@ -1,4 +1,4 @@
-@page "/"
+@page "/manual"
 @rendermode InteractiveServer
 @implements IAsyncDisposable
 @inject EightInchSimulationSession Session
@@ -13,6 +13,8 @@
             <h1>Anonymized 8.5-inch drilling simulation</h1>
             <p>Animated mechanics, hydraulics and cuttings profiles from an anonymized engineering case. Solver contracts remain SI; controls and plots use the OSDC default metric unit system.</p>
             <a class="page-link" href="/playback">Open auto-calibrated field playback</a>
+            <span class="page-link-separator">·</span>
+            <a class="page-link" href="/">Open the 12¼-in drilling-incident laboratory</a>
         </div>
         <div class="phase-card">
             <span class="phase @(_view.IsHealthy ? "healthy" : "failed")">@_view.Phase</span>

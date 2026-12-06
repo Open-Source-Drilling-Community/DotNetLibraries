@@ -25,7 +25,9 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
         double? PassiveInletSupplyPressure = null,
         MudPropertyCorrection? InletMudPropertyCorrection = null,
         double? InletFluidTemperature = null,
-        InternalFillConfirmationMode InternalFillConfirmation = InternalFillConfirmationMode.ModelPredicted);
+        InternalFillConfirmationMode InternalFillConfirmation = InternalFillConfirmationMode.ModelPredicted,
+        IReadOnlyList<double>? PackedCuttingsAreaFraction = null,
+        IReadOnlyList<double>? BedObstructionAreaFraction = null);
 
     public sealed record HydraulicTransientSnapshot(
         double Time,
@@ -73,7 +75,9 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
         InternalFillConfirmationMode InternalFillConfirmation = InternalFillConfirmationMode.ModelPredicted,
         double UnresolvedInternalFillVolume = 0.0,
         double CumulativeInternalFillCorrectionVolume = 0.0,
-        double AppliedInletFlowRate = double.NaN);
+        double AppliedInletFlowRate = double.NaN,
+        IReadOnlyList<double>? PackedCuttingsAreaFraction = null,
+        IReadOnlyList<double>? BedObstructionAreaFraction = null);
 
     public sealed record HydraulicTransientStepResult(
         HydraulicTransientSnapshot Snapshot,
@@ -110,6 +114,8 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
         private double[] annularFlow_;
         private double[] openAnnularArea_;
         private double[] bedArea_;
+        private double[] packedCuttingsAreaFraction_;
+        private double[] bedObstructionAreaFraction_;
         private double[][] internalMudCoordinateMass_;
         private double[][] annularMudCoordinateMass_;
         private double[] internalGelAge_;
@@ -166,6 +172,8 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
             }
 
             bedArea_ = depositedBedArea?.ToArray() ?? new double[count];
+            packedCuttingsAreaFraction_ = new double[count];
+            bedObstructionAreaFraction_ = new double[count];
             openAnnularArea_ = initialState.OpenAnnularArea.ToArray();
             internalPressure_ = new double[count];
             annularPressure_ = new double[count];
@@ -271,7 +279,10 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
         public HydraulicDomainRemapResult RemapDomain(
             HydraulicGeometry newGeometry,
             IReadOnlyList<double>? remappedBedArea = null,
-            IReadOnlyList<double>? remappedSuspendedVolumeFraction = null)
+            IReadOnlyList<double>? remappedSuspendedVolumeFraction = null,
+            IReadOnlyList<double>? remappedPackedCuttingsAreaFraction = null,
+            IReadOnlyList<double>? remappedBedObstructionAreaFraction = null,
+            bool preserveExistingFluidMass = false)
         {
             ArgumentNullException.ThrowIfNull(newGeometry);
             ValidationResult validation = new();
@@ -291,8 +302,30 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
                 validation.AddError("HYDRAULIC_DOMAIN_SUSPENSION_REMAP_REQUIRED", "A conservatively remapped suspended-cuttings field is required when the hydraulic domain contains suspended solids.");
                 return new HydraulicDomainRemapResult(CreateSnapshot(), validation);
             }
+            if (packedCuttingsAreaFraction_.Any(value => value > 0.0) && remappedPackedCuttingsAreaFraction == null)
+            {
+                validation.AddError("HYDRAULIC_DOMAIN_PACK_REMAP_REQUIRED",
+                    "A remapped packed-cuttings field is required when the hydraulic domain contains a pack-off.");
+                return new HydraulicDomainRemapResult(CreateSnapshot(), validation);
+            }
+            if (bedObstructionAreaFraction_.Any(value => value > 0.0) &&
+                remappedBedObstructionAreaFraction == null)
+            {
+                validation.AddError("HYDRAULIC_DOMAIN_BED_OBSTRUCTION_REMAP_REQUIRED",
+                    "A remapped bed-obstruction field is required when the hydraulic domain contains a compacted bed.");
+                return new HydraulicDomainRemapResult(CreateSnapshot(), validation);
+            }
 
             int count = newGeometry.Cells.Count;
+            if (preserveExistingFluidMass &&
+                (count != geometry_.Cells.Count || newGeometry.Cells.Select((cell, index) =>
+                    System.Math.Abs(cell.StartMeasuredDepth - geometry_.Cells[index].StartMeasuredDepth) > 1.0e-9 ||
+                    System.Math.Abs(cell.EndMeasuredDepth - geometry_.Cells[index].EndMeasuredDepth) > 1.0e-9).Any(changed => changed)))
+            {
+                validation.AddError("HYDRAULIC_DOMAIN_MASS_PRESERVATION_TOPOLOGY",
+                    "Preserving the existing fluid mass requires an unchanged hydraulic cell topology.");
+                return new HydraulicDomainRemapResult(CreateSnapshot(), validation);
+            }
             if (remappedBedArea != null && remappedBedArea.Count != count)
             {
                 validation.AddError("HYDRAULIC_DOMAIN_BED_SHAPE", $"Remapped deposited-bed area must contain {count} values.");
@@ -305,6 +338,23 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
                 validation.AddError("HYDRAULIC_DOMAIN_SUSPENSION_SHAPE", $"Remapped suspended-cuttings volume fraction must contain {count} finite values in [0, 1].");
                 return new HydraulicDomainRemapResult(CreateSnapshot(), validation);
             }
+            if (remappedPackedCuttingsAreaFraction != null &&
+                (remappedPackedCuttingsAreaFraction.Count != count || remappedPackedCuttingsAreaFraction.Any(value =>
+                    !ValidationNumbers.IsFinite(value) || value < 0.0 || value > 1.0)))
+            {
+                validation.AddError("HYDRAULIC_DOMAIN_PACK_SHAPE",
+                    $"Remapped packed-cuttings area fraction must contain {count} finite values in [0, 1].");
+                return new HydraulicDomainRemapResult(CreateSnapshot(), validation);
+            }
+            if (remappedBedObstructionAreaFraction != null &&
+                (remappedBedObstructionAreaFraction.Count != count ||
+                 remappedBedObstructionAreaFraction.Any(value =>
+                    !ValidationNumbers.IsFinite(value) || value < 0.0 || value > 1.0)))
+            {
+                validation.AddError("HYDRAULIC_DOMAIN_BED_OBSTRUCTION_SHAPE",
+                    $"Remapped bed-obstruction area fraction must contain {count} finite values in [0, 1].");
+                return new HydraulicDomainRemapResult(CreateSnapshot(), validation);
+            }
             if (specification_.Cuttings == null &&
                 remappedSuspendedVolumeFraction?.Any(value => value > 0.0) == true)
             {
@@ -313,6 +363,8 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
             }
             double[] newBedArea = remappedBedArea?.ToArray() ?? new double[count];
             double[] newSuspendedVolumeFraction = remappedSuspendedVolumeFraction?.ToArray() ?? new double[count];
+            double[] newPackedCuttingsAreaFraction = remappedPackedCuttingsAreaFraction?.ToArray() ?? new double[count];
+            double[] newBedObstructionAreaFraction = remappedBedObstructionAreaFraction?.ToArray() ?? new double[count];
             double[] newOpenArea = new double[count];
             for (int index = 0; index < count; index++)
             {
@@ -335,43 +387,63 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
             double oldMass = TotalMass();
             double oldEnd = oldGeometry.Cells[^1].EndMeasuredDepth;
 
-            double[] newInternalMass = new double[count];
-            double[] newAnnularMass = new double[count];
-            for (int index = 0; index < count; index++)
+            double[] newInternalMass = preserveExistingFluidMass
+                ? (double[])internalMass_.Clone()
+                : new double[count];
+            double[] newAnnularMass = preserveExistingFluidMass
+                ? (double[])annularMass_.Clone()
+                : new double[count];
+            if (!preserveExistingFluidMass)
             {
-                HydraulicCellGeometry cell = newGeometry.Cells[index];
-                double internalDensityLength = IntegrateRemappedDensity(
-                    oldGeometry, internalDensity_, cell.StartMeasuredDepth, cell.EndMeasuredDepth, oldEnd);
-                double annularDensityLength = IntegrateRemappedDensity(
-                    oldGeometry, annularDensity_, cell.StartMeasuredDepth, cell.EndMeasuredDepth, oldEnd);
-                newInternalMass[index] = cell.InternalArea * internalDensityLength;
-                newAnnularMass[index] = newOpenArea[index] * annularDensityLength;
+                for (int index = 0; index < count; index++)
+                {
+                    HydraulicCellGeometry cell = newGeometry.Cells[index];
+                    double internalDensityLength = IntegrateRemappedDensity(
+                        oldGeometry, internalDensity_, cell.StartMeasuredDepth, cell.EndMeasuredDepth, oldEnd);
+                    double annularDensityLength = IntegrateRemappedDensity(
+                        oldGeometry, annularDensity_, cell.StartMeasuredDepth, cell.EndMeasuredDepth, oldEnd);
+                    newInternalMass[index] = cell.InternalArea * internalDensityLength;
+                    newAnnularMass[index] = newOpenArea[index] * annularDensityLength;
+                }
             }
 
             double[] newInternalFlow = InterpolateFaceField(oldGeometry, internalFlow_, newGeometry);
             double[] newAnnularFlow = InterpolateFaceField(oldGeometry, annularFlow_, newGeometry);
-            double[][] newInternalMudCoordinates = CreateCoordinateMass(count);
-            double[][] newAnnularMudCoordinates = CreateCoordinateMass(count);
-            for (int coordinate = 0; coordinate < 4; coordinate++)
+            double[][] newInternalMudCoordinates = preserveExistingFluidMass
+                ? internalMudCoordinateMass_.Select(values => (double[])values.Clone()).ToArray()
+                : CreateCoordinateMass(count);
+            double[][] newAnnularMudCoordinates = preserveExistingFluidMass
+                ? annularMudCoordinateMass_.Select(values => (double[])values.Clone()).ToArray()
+                : CreateCoordinateMass(count);
+            if (!preserveExistingFluidMass)
             {
-                double[] oldInternalCoordinate = Enumerable.Range(0, oldGeometry.Cells.Count)
-                    .Select(index => internalMudCoordinateMass_[coordinate][index] / internalMass_[index]).ToArray();
-                double[] oldAnnularCoordinate = Enumerable.Range(0, oldGeometry.Cells.Count)
-                    .Select(index => annularMudCoordinateMass_[coordinate][index] / annularMass_[index]).ToArray();
-                double[] remappedInternal = InterpolateCellField(oldGeometry, oldInternalCoordinate, newGeometry);
-                double[] remappedAnnular = InterpolateCellField(oldGeometry, oldAnnularCoordinate, newGeometry);
-                for (int index = 0; index < count; index++)
+                for (int coordinate = 0; coordinate < 4; coordinate++)
                 {
-                    newInternalMudCoordinates[coordinate][index] = remappedInternal[index] * newInternalMass[index];
-                    newAnnularMudCoordinates[coordinate][index] = remappedAnnular[index] * newAnnularMass[index];
+                    double[] oldInternalCoordinate = Enumerable.Range(0, oldGeometry.Cells.Count)
+                        .Select(index => internalMudCoordinateMass_[coordinate][index] / internalMass_[index]).ToArray();
+                    double[] oldAnnularCoordinate = Enumerable.Range(0, oldGeometry.Cells.Count)
+                        .Select(index => annularMudCoordinateMass_[coordinate][index] / annularMass_[index]).ToArray();
+                    double[] remappedInternal = InterpolateCellField(oldGeometry, oldInternalCoordinate, newGeometry);
+                    double[] remappedAnnular = InterpolateCellField(oldGeometry, oldAnnularCoordinate, newGeometry);
+                    for (int index = 0; index < count; index++)
+                    {
+                        newInternalMudCoordinates[coordinate][index] = remappedInternal[index] * newInternalMass[index];
+                        newAnnularMudCoordinates[coordinate][index] = remappedAnnular[index] * newAnnularMass[index];
+                    }
                 }
             }
-            double[] newInternalGelAge = InterpolateCellField(oldGeometry, internalGelAge_, newGeometry);
-            double[] newAnnularGelAge = InterpolateCellField(oldGeometry, annularGelAge_, newGeometry);
-            double[] newInternalFastGel = InterpolateCellField(oldGeometry, internalFastGel_, newGeometry);
-            double[] newInternalSlowGel = InterpolateCellField(oldGeometry, internalSlowGel_, newGeometry);
-            double[] newAnnularFastGel = InterpolateCellField(oldGeometry, annularFastGel_, newGeometry);
-            double[] newAnnularSlowGel = InterpolateCellField(oldGeometry, annularSlowGel_, newGeometry);
+            double[] newInternalGelAge = preserveExistingFluidMass ? (double[])internalGelAge_.Clone() :
+                InterpolateCellField(oldGeometry, internalGelAge_, newGeometry);
+            double[] newAnnularGelAge = preserveExistingFluidMass ? (double[])annularGelAge_.Clone() :
+                InterpolateCellField(oldGeometry, annularGelAge_, newGeometry);
+            double[] newInternalFastGel = preserveExistingFluidMass ? (double[])internalFastGel_.Clone() :
+                InterpolateCellField(oldGeometry, internalFastGel_, newGeometry);
+            double[] newInternalSlowGel = preserveExistingFluidMass ? (double[])internalSlowGel_.Clone() :
+                InterpolateCellField(oldGeometry, internalSlowGel_, newGeometry);
+            double[] newAnnularFastGel = preserveExistingFluidMass ? (double[])annularFastGel_.Clone() :
+                InterpolateCellField(oldGeometry, annularFastGel_, newGeometry);
+            double[] newAnnularSlowGel = preserveExistingFluidMass ? (double[])annularSlowGel_.Clone() :
+                InterpolateCellField(oldGeometry, annularSlowGel_, newGeometry);
             heatTransfer_?.Remap(oldGeometry, newGeometry);
             geometry_ = newGeometry;
             internalMass_ = newInternalMass;
@@ -390,13 +462,18 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
             annularDensity_ = new double[count];
             annularMixtureDensity_ = new double[count];
             suspendedVolumeFraction_ = newSuspendedVolumeFraction;
+            packedCuttingsAreaFraction_ = newPackedCuttingsAreaFraction;
+            bedObstructionAreaFraction_ = newBedObstructionAreaFraction;
             internalFlow_ = newInternalFlow;
             annularFlow_ = newAnnularFlow;
             openAnnularArea_ = newOpenArea;
             bedArea_ = newBedArea;
 
             double massDifference = TotalMass() - oldMass;
-            cumulativeBoundaryMass_ += massDifference;
+            if (!preserveExistingFluidMass)
+            {
+                cumulativeBoundaryMass_ += massDifference;
+            }
             if (!UpdatePropertiesFromMass(validation))
             {
                 Restore(checkpoint);
@@ -503,6 +580,10 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
             bool unchangedBed = SameField(requestedBed, bedArea_);
             bool unchangedSuspension = inputs.SuspendedVolumeFraction == null ||
                 SameField(inputs.SuspendedVolumeFraction, suspendedVolumeFraction_);
+            bool unchangedPack = inputs.PackedCuttingsAreaFraction == null ||
+                SameField(inputs.PackedCuttingsAreaFraction, packedCuttingsAreaFraction_);
+            bool unchangedBedObstruction = inputs.BedObstructionAreaFraction == null ||
+                SameField(inputs.BedObstructionAreaFraction, bedObstructionAreaFraction_);
             if (!UpdateOpenArea(requestedBed, validation))
             {
                 Restore(checkpoint);
@@ -514,13 +595,21 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
                 Restore(checkpoint);
                 return new HydraulicTransientStepResult(CreateSnapshot(), validation, 0);
             }
+            if (inputs.PackedCuttingsAreaFraction != null)
+            {
+                packedCuttingsAreaFraction_ = inputs.PackedCuttingsAreaFraction.ToArray();
+            }
+            if (inputs.BedObstructionAreaFraction != null)
+            {
+                bedObstructionAreaFraction_ = inputs.BedObstructionAreaFraction.ToArray();
+            }
             if (specification_.Hydraulics.DynamicsMode == HydraulicDynamicsMode.SteadyState)
             {
                 return AdvanceSteadyState(
                     timeStep, inputs, axialWall, angularWall, eccentricity, checkpoint, validation);
             }
             bool quiescent = IsQuiescent(inputs, axialWall, angularWall);
-            if (unchangedBed && unchangedSuspension && quiescent)
+            if (unchangedBed && unchangedSuspension && unchangedPack && unchangedBedObstruction && quiescent)
             {
                 return AdvanceQuiescent(timeStep, inputs, axialWall, angularWall, checkpoint, validation);
             }
@@ -946,13 +1035,39 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
             double bitFlow = internalFlow_[^1];
             double bitRestrictionDensity = 0.5 * (internalDensity_[last] + annularDensity_[last]);
             double bitInertialDensity = 0.5 * (internalDensity_[last] + annularMixtureDensity_[last]);
-            double restriction = LocalizedLoss(bitRestrictionDensity, bitFlow).Total;
             double bitArea = System.Math.Min(bottomCell.InternalArea, openAnnularArea_[last]);
             double bitInertanceLength = bottomCell.Length;
             double bitDownstreamPressure = subBitGelPressure_?.Snapshot?.PressureBelowBit ?? annularBitPressure_;
-            double bitAcceleration = bitArea / (bitInertialDensity * bitInertanceLength) *
-                (internalBitPressure_ - bitDownstreamPressure - restriction);
-            double updatedBitFlow = bitFlow + timeStep * bitAcceleration;
+            double bitAccelerationFactor = timeStep * bitArea /
+                (bitInertialDensity * bitInertanceLength);
+            double internalBulkModulus = Pvt(true, last).BulkModulus(
+                internalPressure_[last], InternalTemperature(last));
+            double annularBulkModulus = Pvt(false, last).BulkModulus(
+                annularPressure_[last], AnnularTemperature(last));
+            double internalStorageImpedance = timeStep * internalBulkModulus /
+                (bottomCell.InternalArea * bottomCell.Length);
+            double annularStorageImpedance = timeStep * annularBulkModulus /
+                (openAnnularArea_[last] * bottomCell.Length);
+            double storageImpedance = internalStorageImpedance + annularStorageImpedance;
+            double internalWaveSpeed = System.Math.Sqrt(internalBulkModulus / internalDensity_[last]);
+            double annularWaveSpeed = System.Math.Sqrt(annularBulkModulus / annularMixtureDensity_[last]);
+            double characteristicImpedance =
+                internalDensity_[last] * internalWaveSpeed / bottomCell.InternalArea +
+                annularMixtureDensity_[last] * annularWaveSpeed / openAnnularArea_[last];
+            double effectiveAccelerationFactor = 1.0 /
+                (1.0 / bitAccelerationFactor + storageImpedance + characteristicImpedance);
+            double internalSupplyFlow = newInternalFlow[last];
+            double annularDischargeFlow = -newAnnularFlow[last];
+            double storageCorrectedPressureDrive =
+                internalBitPressure_ - bitDownstreamPressure +
+                internalStorageImpedance * (internalSupplyFlow - bitFlow) +
+                annularStorageImpedance * (annularDischargeFlow - bitFlow);
+            double unitFlowPressureDrop = LocalizedLoss(bitRestrictionDensity, 1.0).Total;
+            double updatedBitFlow = AdvanceLocalizedRestrictionImplicit(
+                bitFlow,
+                effectiveAccelerationFactor,
+                storageCorrectedPressureDrive,
+                unitFlowPressureDrop);
             if (specification_.FloatValve is FloatValveSpecification floatValve)
             {
                 FloatValveResult valve = FloatValve.Apply(
@@ -1228,6 +1343,53 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
                     rheology.YieldStress)
                 : RheologyWallLoss.Evaluate(conduit, density, rheology,
                     diameter, flow / area, wallAxial, wallTangential, multiplier);
+            if (conduit == HydraulicConduit.ConcentricAnnulus &&
+                specification_.Cuttings?.PackOff is AnnularPackOffSpecification packOff &&
+                packedCuttingsAreaFraction_[cellIndex] > 0.0)
+            {
+                double velocity = flow / area;
+                double shearRate = System.Math.Max(
+                    System.Math.Abs(velocity) / System.Math.Max(diameter, 1.0e-12),
+                    specification_.Rheology.MinimumShearRate);
+                double effectiveViscosity = rheology.ConsistencyIndex *
+                    System.Math.Pow(shearRate, rheology.FlowIndex - 1.0) +
+                    rheology.YieldStress / shearRate;
+                AnnularPackOffHydraulicResult packLoss = AnnularPackOffHydraulics.Evaluate(
+                    packOff,
+                    packedCuttingsAreaFraction_[cellIndex],
+                    cell.Inclination,
+                    density,
+                    effectiveViscosity,
+                    velocity);
+                double signedPackGradient = SignedRestrictionGradient(
+                    packLoss.PressureGradient, velocity);
+                loss = loss with { PressureGradient = loss.PressureGradient + signedPackGradient };
+            }
+            if (conduit == HydraulicConduit.ConcentricAnnulus &&
+                specification_.Cuttings?.BedObstruction is HighInclinationBedObstructionSpecification obstruction &&
+                bedObstructionAreaFraction_[cellIndex] > 0.0)
+            {
+                double velocity = flow / area;
+                double shearRate = System.Math.Max(
+                    System.Math.Abs(velocity) / System.Math.Max(diameter, 1.0e-12),
+                    specification_.Rheology.MinimumShearRate);
+                double effectiveViscosity = rheology.ConsistencyIndex *
+                    System.Math.Pow(shearRate, rheology.FlowIndex - 1.0) +
+                    rheology.YieldStress / shearRate;
+                BedObstructionHydraulicResult obstructionLoss = BedObstructionHydraulics.Evaluate(
+                    obstruction,
+                    bedObstructionAreaFraction_[cellIndex],
+                    cell.Inclination,
+                    density,
+                    effectiveViscosity,
+                    velocity);
+                double signedObstructionGradient = SignedRestrictionGradient(
+                    obstructionLoss.PressureGradient, velocity);
+                loss = loss with
+                {
+                    PressureGradient = loss.PressureGradient + signedObstructionGradient
+                };
+            }
             if (conduit != HydraulicConduit.ConcentricAnnulus || cell.ToolJoint is not ToolJointSpecification toolJoint)
             {
                 return loss;
@@ -1253,6 +1415,28 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
                 ToolJointTaylorNumber = toolJointLoss.TaylorNumber,
                 ToolJointEnvelopeLimited = toolJointLoss.EnvelopeLimited
             };
+        }
+
+        internal static double SignedRestrictionGradient(double magnitude, double axialVelocity) =>
+            axialVelocity == 0.0 ? 0.0 : System.Math.CopySign(magnitude, axialVelocity);
+
+        internal static double AdvanceLocalizedRestrictionImplicit(
+            double previousFlow,
+            double accelerationFactor,
+            double pressureDrive,
+            double unitFlowPressureDrop)
+        {
+            double unrestrictedFlow = previousFlow + accelerationFactor * pressureDrive;
+            double implicitCoefficient = accelerationFactor * unitFlowPressureDrop;
+            if (implicitCoefficient <= 0.0 || unrestrictedFlow == 0.0)
+            {
+                return unrestrictedFlow;
+            }
+
+            double magnitude = 2.0 * System.Math.Abs(unrestrictedFlow) /
+                (1.0 + System.Math.Sqrt(
+                    1.0 + 4.0 * implicitCoefficient * System.Math.Abs(unrestrictedFlow)));
+            return System.Math.CopySign(magnitude, unrestrictedFlow);
         }
 
         private static double LimitEccentricity(
@@ -1602,6 +1786,9 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
             {
                 result.AddError("HYDRAULIC_SUSPENDED_FRACTION", $"Suspended-cuttings volume fraction must contain {geometry_.Cells.Count} finite values in [0, 1].");
             }
+            ValidateUnitField(inputs.PackedCuttingsAreaFraction, "HYDRAULIC_PACKED_CUTTINGS_FRACTION", result);
+            ValidateUnitField(inputs.BedObstructionAreaFraction,
+                "HYDRAULIC_BED_OBSTRUCTION_FRACTION", result);
             return result;
         }
 
@@ -1678,7 +1865,9 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
                 internalFillConfirmation_,
                 unresolvedInternalFillVolume_,
                 cumulativeInternalFillCorrectionVolume_,
-                appliedInletFlowRate_);
+                appliedInletFlowRate_,
+                Array.AsReadOnly((double[])packedCuttingsAreaFraction_.Clone()),
+                Array.AsReadOnly((double[])bedObstructionAreaFraction_.Clone()));
         }
 
         private double TotalMass() => internalMass_.Sum() + annularMass_.Sum();
@@ -2202,6 +2391,8 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
                 (double[])annularFlow_.Clone(),
                 (double[])openAnnularArea_.Clone(),
                 (double[])bedArea_.Clone(),
+                (double[])packedCuttingsAreaFraction_.Clone(),
+                (double[])bedObstructionAreaFraction_.Clone(),
                 internalMudCoordinateMass_.Select(values => (double[])values.Clone()).ToArray(),
                 annularMudCoordinateMass_.Select(values => (double[])values.Clone()).ToArray(),
                 (double[])internalGelAge_.Clone(),
@@ -2251,6 +2442,8 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
             annularFlow_ = checkpoint.AnnularFlow;
             openAnnularArea_ = checkpoint.OpenAnnularArea;
             bedArea_ = checkpoint.BedArea;
+            packedCuttingsAreaFraction_ = checkpoint.PackedCuttingsAreaFraction;
+            bedObstructionAreaFraction_ = checkpoint.BedObstructionAreaFraction;
             internalMudCoordinateMass_ = checkpoint.InternalMudCoordinateMass;
             annularMudCoordinateMass_ = checkpoint.AnnularMudCoordinateMass;
             internalGelAge_ = checkpoint.InternalGelAge;
@@ -2445,6 +2638,8 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
             double[] AnnularFlow,
             double[] OpenAnnularArea,
             double[] BedArea,
+            double[] PackedCuttingsAreaFraction,
+            double[] BedObstructionAreaFraction,
             double[][] InternalMudCoordinateMass,
             double[][] AnnularMudCoordinateMass,
             double[] InternalGelAge,

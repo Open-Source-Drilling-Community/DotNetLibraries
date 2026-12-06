@@ -1,5 +1,55 @@
 # Simplified Transient Model Integration Test
 
+## Drilling-incident laboratory
+
+The interactive `/incidents` page runs one drilling incident at a time against the
+anonymized 12¼-in case near 1800 m MD. Each run creates a new coupled simulation and
+enables only the selected mechanism:
+
+- upward ledge / overpull;
+- downward ledge / underpull;
+- low-angle annular pack-off;
+- high-angle cuttings-bed obstruction;
+- borehole washout; or
+- pressure-driven borehole collapse.
+
+Every preset includes the pipe axial movement, rotation, and circulation sequence needed
+to initiate and then work the incident. The page plots both the applied machine commands
+and the resulting raw hook load, surface torque, SPP, bit position, cuttings indicators,
+incident state, and incident mechanical loads. Incident thresholds are deliberately
+sensitive test values so the mechanism becomes visible in a short integration run; the
+case geometry, trajectory, string, fluid, temperature, and bit data remain anonymized case
+inputs.
+
+The low-angle annular pack-off preset starts from a prefilled, steady 500 L/min hydraulic
+state so restriction pressure is distinguishable from pump startup. It builds the restriction
+while drilling, then completes a 10 m pull and 10 m run-down at 0.1 m/s, 60 rpm, and the
+same low flow so the pack-off SPP signature is visible before mitigation. It then ramps to
+2500 L/min and continues another complete 10 m reciprocation at 0.1 m/s and 150 rpm. The
+smoke regression requires both a clear low-flow SPP rise and a subsequent pressure and
+packed-inventory reduction during mitigation.
+
+The high-angle cuttings-bed obstruction preset starts from a prefilled, steady 1500 L/min
+state with a loose bed just below its instability threshold. A 10 m pull and run-down at
+0.1 m/s without rotation bulldoze and compact the bed, making the resulting SPP rise,
+obstruction-only pressure loss, hook-load change, and torque available as separate
+diagnostics. Only after that signature is established does the preset ramp to 2500 L/min
+and repeat the 10 m reciprocation at 150 rpm to break up and transport the obstruction.
+
+Run the app and open the URL printed by ASP.NET. The incident laboratory is now the
+default `/` route and remains available explicitly at `/incidents`; the older manual
+integration viewer moved to `/manual`:
+
+```powershell
+dotnet run --project .\OSDC.DotnetLibraries.General\OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel.IntegrationTest\OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel.IntegrationTest.csproj
+```
+
+A headless gate accepts any `IncidentScenarioKind` name and defaults to `UpwardLedge`:
+
+```powershell
+dotnet run --project .\OSDC.DotnetLibraries.General\OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel.IntegrationTest\OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel.IntegrationTest.csproj -- --incident-smoke UpwardLedge
+```
+
 This executable integration project exercises the simplified model with an anonymized 8.5-inch engineering case. The compact case file is `CaseData/EightInchDrillingCase.xml`; its `assumptions` section records every fallback used where the source did not provide a required reduced-model input. Identifying well, field, facility, operator, location, date, UUID, and source-filename metadata are intentionally excluded from the packaged case and viewer.
 
 The simulation contract, extracted data, and stored state are SI-only. Interactive controls and charts pass values through `OSDC.UnitConversion.Conversion.DrillingEngineering` with `DrillingUnitSystem.MetricUnitSystem`, which is the default display system.

@@ -23,6 +23,28 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
                 result.Merge(specification.MudPropertyVariation.Validate(specification.OperatingRange));
             }
             result.Merge(specification.Mechanics.Validate());
+            if (specification.LedgeIncident != null)
+            {
+                result.Merge(specification.LedgeIncident.Validate(specification.Initialization.BottomHoleDepth));
+            }
+            if (specification.BoreholeWashout != null)
+            {
+                result.Merge(specification.BoreholeWashout.Validate());
+                if (specification.Cuttings == null)
+                {
+                    result.AddError("WASHOUT_CUTTINGS_REQUIRED",
+                        "Borehole washout requires cuttings transport for the locally eroded rock volume.");
+                }
+            }
+            if (specification.BoreholeCollapse != null)
+            {
+                result.Merge(specification.BoreholeCollapse.Validate(specification.Initialization.BottomHoleDepth));
+                if (specification.Cuttings == null)
+                {
+                    result.AddError("COLLAPSE_CUTTINGS_REQUIRED",
+                        "Borehole collapse requires cuttings transport for fragments crushed into ordinary cuttings.");
+                }
+            }
             result.Merge(specification.Hydraulics.Validate());
             if (specification.Calibration != null)
             {

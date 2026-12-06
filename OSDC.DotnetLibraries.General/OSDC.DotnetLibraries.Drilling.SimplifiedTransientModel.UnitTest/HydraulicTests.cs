@@ -4,6 +4,35 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel.UnitTest
     public class HydraulicTests
     {
         [Test]
+        public void PorousRestrictionGradientOpposesFlowInEitherDirection()
+        {
+            Assert.That(HydraulicTransientSystem.SignedRestrictionGradient(2.5e4, 0.2),
+                Is.EqualTo(2.5e4));
+            Assert.That(HydraulicTransientSystem.SignedRestrictionGradient(2.5e4, -0.2),
+                Is.EqualTo(-2.5e4));
+            Assert.That(HydraulicTransientSystem.SignedRestrictionGradient(2.5e4, 0.0),
+                Is.Zero);
+        }
+
+        [TestCase(0.02)]
+        [TestCase(-0.02)]
+        public void SemiImplicitBitRestrictionSatisfiesQuadraticMomentumBalance(double unrestrictedFlow)
+        {
+            const double accelerationFactor = 2.0e-8;
+            const double unitFlowPressureDrop = 4.0e8;
+            double pressureDrive = unrestrictedFlow / accelerationFactor;
+
+            double flow = HydraulicTransientSystem.AdvanceLocalizedRestrictionImplicit(
+                0.0, accelerationFactor, pressureDrive, unitFlowPressureDrop);
+
+            double residual = flow + accelerationFactor * unitFlowPressureDrop *
+                flow * System.Math.Abs(flow) - unrestrictedFlow;
+            Assert.That(residual, Is.Zero.Within(1.0e-12));
+            Assert.That(System.Math.Sign(flow), Is.EqualTo(System.Math.Sign(unrestrictedFlow)));
+            Assert.That(System.Math.Abs(flow), Is.LessThan(System.Math.Abs(unrestrictedFlow)));
+        }
+
+        [Test]
         public void NewtonianLaminarLimitsMatchPipeAndThinSlotSolutions()
         {
             HydraulicLossResult pipe = PowerLawWallLoss.Evaluate(
@@ -486,6 +515,41 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel.UnitTest
             Assert.That(result.Snapshot.InletPressure, Is.EqualTo(before.InletPressure));
             Assert.That(result.Snapshot.InternalPressureAboveBit, Is.EqualTo(before.InternalPressureAboveBit));
             Assert.That(result.Snapshot.AnnularPressureAboveBit, Is.EqualTo(before.AnnularPressureAboveBit));
+        }
+
+        [Test]
+        public void WashoutGeometryExpansionPreservesExistingFluidMassAndBoundaryAccounting()
+        {
+            SimulationSpecification specification = CreateGrowthSpecification();
+            PreparedGrid grid = PreparedGridBuilder.Build(specification).Grid!;
+            HydraulicGeometry initialGeometry = HydraulicGeometryBuilder.Build(specification, grid, 100.0).Geometry!;
+            HydraulicSteadySnapshot steady = HydraulicSteadyStateSolver.Solve(
+                specification, initialGeometry, new HydraulicSteadyInputs(0.0001, 101325.0)).Snapshot!;
+            HydraulicTransientSystem system = new(specification, initialGeometry, steady);
+            HydraulicTransientSnapshot before = system.GetSnapshot();
+            HydraulicGeometry expanded = new(initialGeometry.Cells.Select(cell =>
+            {
+                double diameter = cell.WellboreInsideDiameter + 1.0e-6;
+                return cell with
+                {
+                    WellboreInsideDiameter = diameter,
+                    GeometricAnnularArea = System.Math.PI / 4.0 *
+                        (diameter * diameter - cell.DrillStringOutsideDiameter * cell.DrillStringOutsideDiameter),
+                    AnnularHydraulicDiameter = diameter - cell.DrillStringOutsideDiameter
+                };
+            }));
+
+            HydraulicDomainRemapResult result = system.RemapDomain(
+                expanded,
+                preserveExistingFluidMass: true);
+
+            Assert.That(result.IsSuccess, Is.True, JoinIssues(result.Validation));
+            Assert.That(result.Snapshot.TotalFluidMass,
+                Is.EqualTo(before.TotalFluidMass).Within(1.0e-9));
+            Assert.That(result.Snapshot.CumulativeBoundaryMass,
+                Is.EqualTo(before.CumulativeBoundaryMass).Within(1.0e-12));
+            Assert.That(result.Snapshot.OpenAnnularArea.Sum(),
+                Is.GreaterThan(before.OpenAnnularArea.Sum()));
         }
 
         [Test]

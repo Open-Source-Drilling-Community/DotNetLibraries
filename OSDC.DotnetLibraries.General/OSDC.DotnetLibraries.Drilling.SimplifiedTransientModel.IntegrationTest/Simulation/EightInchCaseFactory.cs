@@ -34,12 +34,25 @@ internal static class EightInchCaseFactory
         double initialAnnularLiquidLevelDepth = 0.0,
         bool annulusAutoFill = true,
         double? initialBitDepth = null,
-        double? initialBottomHoleDepth = null)
+        double? initialBottomHoleDepth = null,
+        LedgeIncidentOptions? ledgeIncident = null,
+        AnnularPackOffSpecification? annularPackOff = null,
+        HighInclinationBedObstructionSpecification? bedObstruction = null,
+        BoreholeWashoutOptions? boreholeWashout = null,
+        BoreholeCollapseOptions? boreholeCollapse = null,
+        double? initialSuspendedCuttingsFraction = null,
+        double? initialDepositedBedAreaFraction = null,
+        double initialInletFlowRate = 0.0)
     {
         if (!double.IsFinite(maximumRateOfPenetration) || maximumRateOfPenetration < 0.0)
         {
             throw new ArgumentOutOfRangeException(nameof(maximumRateOfPenetration),
                 "Maximum ROP must be finite and nonnegative in m/s.");
+        }
+        if (!double.IsFinite(initialInletFlowRate) || initialInletFlowRate < 0.0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(initialInletFlowRate),
+                "Initial inlet flow must be finite and nonnegative in m3/s.");
         }
         if (!double.IsFinite(initialTopOfStringElevation) || initialTopOfStringElevation < 0.0 ||
             !double.IsFinite(maximumTopOfStringElevation) ||
@@ -167,7 +180,9 @@ internal static class EightInchCaseFactory
         {
             CorrelationRefreshInterval = 0.5,
             SolidDensity = source.CuttingsDensity,
-            TransportMode = cuttingsTransportMode
+            TransportMode = cuttingsTransportMode,
+            PackOff = annularPackOff,
+            BedObstruction = bedObstruction
         };
         BitRockSpecification bitRock = new(
             source.BitDiameter,
@@ -251,7 +266,10 @@ internal static class EightInchCaseFactory
                 : null,
             mudPropertyVariation: new MudPropertyVariationOptions(
                 new BulkMudPvtModel(4230.0, -0.1, 1.0e-7, 0.0, 0.0, 0.0),
-                MaximumAbsolutePvtBlend: 0.10));
+                MaximumAbsolutePvtBlend: 0.10),
+            ledgeIncident: ledgeIncident,
+            boreholeWashout: boreholeWashout,
+            boreholeCollapse: boreholeCollapse);
 
         ValidationResult specificationValidation = SimulationValidator.Validate(specification);
         EnsureValid(specificationValidation, "case specification");
@@ -265,18 +283,22 @@ internal static class EightInchCaseFactory
             throw new InvalidOperationException("The mechanical mesh could not be built.");
         HydraulicGeometry geometry = HydraulicGeometryBuilder.Build(specification, grid).Geometry ??
             throw new InvalidOperationException("The hydraulic geometry could not be built.");
-        if (source.InitialSuspendedCuttingsFraction < 0.0 || source.InitialSuspendedCuttingsFraction >= 1.0 ||
-            source.InitialDepositedBedAreaFraction < 0.0 ||
-            source.InitialDepositedBedAreaFraction > cuttings.MaximumBedAreaFraction)
+        double requestedSuspendedFraction = initialSuspendedCuttingsFraction ??
+            source.InitialSuspendedCuttingsFraction;
+        double requestedBedFraction = initialDepositedBedAreaFraction ??
+            source.InitialDepositedBedAreaFraction;
+        if (requestedSuspendedFraction < 0.0 || requestedSuspendedFraction >= 1.0 ||
+            requestedBedFraction < 0.0 ||
+            requestedBedFraction > cuttings.MaximumBedAreaFraction)
         {
             throw new InvalidDataException("Initial suspended-cuttings and deposited-bed fractions are outside their configured ranges.");
         }
         double initialSuspendedFraction = cuttingsTransportMode == CuttingsTransportMode.NoCuttings
             ? 0.0
-            : source.InitialSuspendedCuttingsFraction;
+            : requestedSuspendedFraction;
         double initialBedFraction = cuttingsTransportMode == CuttingsTransportMode.NoCuttings
             ? 0.0
-            : source.InitialDepositedBedAreaFraction;
+            : requestedBedFraction;
         double[] initialSuspendedCuttings = Enumerable.Repeat(
             initialSuspendedFraction, geometry.Cells.Count).ToArray();
         double[] initialDepositedBedArea = geometry.Cells.Select(cell =>
@@ -285,11 +307,11 @@ internal static class EightInchCaseFactory
             specification,
             geometry,
             new HydraulicSteadyInputs(
-                0.0,
+                initialInletFlowRate,
                 source.OutletPressure,
                 DepositedBedArea: initialDepositedBedArea,
                 SuspendedVolumeFraction: initialSuspendedCuttings));
-        EnsureValid(steadyResult.Validation, "zero-flow initial hydraulic state");
+        EnsureValid(steadyResult.Validation, "initial hydraulic state");
         HydraulicSteadySnapshot steady = steadyResult.Snapshot ??
             throw new InvalidOperationException("The steady hydraulic initialization returned no state.");
 

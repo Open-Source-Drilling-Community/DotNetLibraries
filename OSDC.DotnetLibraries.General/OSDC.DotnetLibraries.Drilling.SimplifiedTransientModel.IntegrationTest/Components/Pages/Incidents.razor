@@ -1,0 +1,296 @@
+@page "/"
+@page "/incidents"
+@rendermode InteractiveServer
+@implements IAsyncDisposable
+@inject IncidentSimulationRunner Runner
+
+<PageTitle>Drilling incident laboratory</PageTitle>
+
+<main>
+    <header class="hero incident-hero">
+        <div>
+            <span class="eyebrow">Simplified transient model · Incident laboratory</span>
+            <h1>One incident. One causal sequence.</h1>
+            <p>
+                Reproducible transient tests use the anonymized 12¼-in case at approximately
+                1800 m MD. Every run rebuilds a clean model and enables exactly one incident,
+                so mechanical, hydraulic and cuttings signatures can be attributed to that scenario.
+            </p>
+            <a class="page-link" href="/manual">Manual integration viewer</a>
+            <span class="page-link-separator">·</span>
+            <a class="page-link" href="/playback">Field playback</a>
+        </div>
+        <div class="phase-card">
+            <span class="phase @(_snapshot.IsRunning ? "healthy" : _snapshot.IsComplete ? "healthy" : "")">
+                @(_snapshot.IsRunning ? "running" : _snapshot.IsComplete ? "complete" : "ready")
+            </span>
+            <strong>@(_snapshot.Samples.LastOrDefault()?.Time.ToString("F1") ?? "0.0") s</strong>
+            <small>simulated incident time</small>
+        </div>
+    </header>
+
+    <section class="incident-selector" aria-label="Incident selection">
+        @foreach (IncidentScenarioDefinition scenario in IncidentSimulationRunner.Scenarios)
+        {
+            <button class="incident-card @(scenario.Kind == _selected.Kind ? "selected" : null)"
+                    disabled="@_snapshot.IsRunning"
+                    @onclick="() => Select(scenario)">
+                <strong>@scenario.Name</strong>
+                <span>@scenario.Mechanism</span>
+                <small>@scenario.Duration.ToString("F0") s virtual test</small>
+            </button>
+        }
+    </section>
+
+    <section class="incident-plan">
+        <div>
+            <span class="eyebrow">Selected test</span>
+            <h2>@_selected.Name</h2>
+            <p>@_selected.CommandSummary</p>
+        </div>
+        <div class="incident-actions">
+            <button class="primary" disabled="@_snapshot.IsRunning" @onclick="RunAsync">Run clean scenario</button>
+            <button disabled="@(!_snapshot.IsRunning)" @onclick="Stop">Stop</button>
+        </div>
+    </section>
+
+    <div class="progress-track incident-progress" aria-label="Simulation progress">
+        <div style="width:@(100.0 * _snapshot.Progress)%"></div>
+    </div>
+    <div class="status @(_snapshot.Status.StartsWith("Solver stopped", StringComparison.Ordinal) ? "error" : "ok")">
+        @_snapshot.Status
+    </div>
+
+    @if (_snapshot.Warnings.Count > 0)
+    {
+        <details class="incident-warnings">
+            <summary>@_snapshot.Warnings.Count model warning(s)</summary>
+            <ul>
+                @foreach (string warning in _snapshot.Warnings)
+                {
+                    <li>@warning</li>
+                }
+            </ul>
+        </details>
+    }
+
+    @if (Latest is { } latest)
+    {
+        <section class="metrics incident-metrics">
+            <article><span>Test phase</span><strong>@latest.Phase</strong></article>
+            <article><span>Bit depth</span><strong>@latest.BitDepth.ToString("F2") m MD</strong></article>
+            <article><span>Hook load</span><strong>@((latest.HookLoad / 1.0e3).ToString("F0")) kN</strong></article>
+            <article><span>Surface torque</span><strong>@((latest.SurfaceTorque / 1.0e3).ToString("F1")) kN·m</strong></article>
+            <article><span>SPP</span><strong>@((latest.StandpipePressure / 1.0e5).ToString("F1")) bar</strong></article>
+            <article><span>Suspended cuttings</span><strong>@((100.0 * latest.MaximumSuspendedFraction).ToString("F1")) %</strong></article>
+            <article><span>Bed area</span><strong>@((100.0 * latest.MaximumBedAreaFraction).ToString("F1")) %</strong></article>
+            <article><span>@SeverityName</span><strong>@FormatSeverity(latest.IncidentSeverity)</strong></article>
+            @if (_selected.Kind is IncidentScenarioKind.AnnularPackOff or IncidentScenarioKind.CuttingsBedObstruction)
+            {
+                <article><span>Obstruction loss</span><strong>@((latest.ObstructionPressureLoss / 1.0e5).ToString("F1")) bar</strong></article>
+            }
+        </section>
+
+        <div class="section-heading">
+            <h2>Commands applied to the drilling machines</h2>
+        </div>
+        <section class="chart-grid">
+            <LineChart Title="Axial movement" XAxisLabel="Time (s)" YAxisLabel="Top axial velocity (+ down), m/s"
+                       Series="@Series(sample => sample.CommandedAxialVelocity, "Axial command", "#38bdf8")"
+                       ShowZeroYReference="true" />
+            <LineChart Title="Rotational movement" XAxisLabel="Time (s)" YAxisLabel="Top rotation (rpm)"
+                       Series="@Series(sample => Rpm(sample.CommandedAngularVelocity), "Rotation command", "#a78bfa")"
+                       NonnegativeYAxis="true" />
+            <LineChart Title="Circulation" XAxisLabel="Time (s)" YAxisLabel="Inlet flow (L/min)"
+                       Series="@FlowSeries()"
+                       NonnegativeYAxis="true" />
+            <LineChart Title="Bit movement" XAxisLabel="Time (s)" YAxisLabel="Bit depth (m MD)"
+                       Series="@Series(sample => sample.BitDepth, "Bit depth", "#f59e0b")" />
+        </section>
+
+        <div class="section-heading">
+            <h2>Observable response</h2>
+        </div>
+        <section class="chart-grid">
+            <LineChart Title="Hook load" XAxisLabel="Time (s)" YAxisLabel="Hook load (kN)"
+                       Series="@Series(sample => sample.HookLoad / 1.0e3, "Raw hook load", "#f59e0b")" />
+            <LineChart Title="Surface torque" XAxisLabel="Time (s)" YAxisLabel="Torque (kN·m)"
+                       Series="@Series(sample => sample.SurfaceTorque / 1.0e3, "Surface torque", "#e879f9")"
+                       ShowZeroYReference="true" />
+            <LineChart Title="Standpipe pressure" XAxisLabel="Time (s)" YAxisLabel="Gauge pressure (bar)"
+                       Series="@Series(sample => sample.StandpipePressure / 1.0e5, "SPP", "#fb7185")"
+                       NonnegativeYAxis="true" />
+            @if (_selected.Kind is IncidentScenarioKind.AnnularPackOff or IncidentScenarioKind.CuttingsBedObstruction)
+            {
+                <LineChart Title="Obstruction restriction pressure" XAxisLabel="Time (s)" YAxisLabel="Added pressure loss (bar)"
+                           Series="@Series(sample => sample.ObstructionPressureLoss / 1.0e5, "Obstruction loss", "#f97316")"
+                           NonnegativeYAxis="true" />
+            }
+            <LineChart Title="Cuttings inventory indicators" XAxisLabel="Time (s)" YAxisLabel="Maximum local fraction (%)"
+                       Series="@CuttingsSeries()" NonnegativeYAxis="true" />
+            <LineChart Title="Incident state" XAxisLabel="Time (s)" YAxisLabel="@SeverityAxis"
+                       Series="@Series(sample => SeverityValue(sample.IncidentSeverity), SeverityName, "#22c55e")"
+                       NonnegativeYAxis="true" />
+            <LineChart Title="Incident mechanical loads" XAxisLabel="Time (s)" YAxisLabel="Load (kN or kN·m)"
+                       Series="@IncidentLoadSeries()" ShowZeroYReference="true" />
+        </section>
+    }
+    else
+    {
+        <div class="empty-state">Choose one incident and run its preconfigured causal sequence.</div>
+    }
+
+    <section class="case-notes incident-notes">
+        <div>
+            <span class="eyebrow">Case basis</span>
+            <h2>Anonymized 12¼-in open-hole case</h2>
+            <p>
+                Geometry, trajectory, fluid, drill string, temperature and bit data come from the
+                anonymized case. Initial bit depth is near 1800 m MD. Test-only incident thresholds
+                are intentionally sensitive so each mechanism becomes observable in a short run.
+            </p>
+        </div>
+        <div>
+            <h2>Isolation rule</h2>
+            <p>
+                Selecting another card does not mutate a completed run. “Run clean scenario” creates
+                a new coupled simulation with only the selected incident enabled; no damaged ledge,
+                pack, bed, washout or collapse state leaks into the next test.
+            </p>
+        </div>
+    </section>
+</main>
+
+@code {
+    private IncidentScenarioDefinition _selected = IncidentSimulationRunner.Scenarios[0];
+    private IncidentRunSnapshot _snapshot = IncidentRunSnapshot.Ready(IncidentSimulationRunner.Scenarios[0]);
+    private CancellationTokenSource? _cancellation;
+
+    private IncidentSample? Latest => _snapshot.Samples.LastOrDefault();
+
+    private string SeverityName => _selected.Kind switch
+    {
+        IncidentScenarioKind.UpwardLedge or IncidentScenarioKind.DownwardLedge => "Ledge eroded",
+        IncidentScenarioKind.AnnularPackOff => "Packed area",
+        IncidentScenarioKind.CuttingsBedObstruction => "Bed obstruction",
+        IncidentScenarioKind.BoreholeWashout => "Maximum washout",
+        IncidentScenarioKind.BoreholeCollapse => "Collapse damage",
+        _ => "Incident severity"
+    };
+
+    private string SeverityAxis => _selected.Kind == IncidentScenarioKind.BoreholeWashout
+        ? "Maximum diameter increase (mm)"
+        : "Severity (%)";
+
+    private void Select(IncidentScenarioDefinition scenario)
+    {
+        _selected = scenario;
+        _snapshot = IncidentRunSnapshot.Ready(scenario);
+    }
+
+    private async Task RunAsync()
+    {
+        _cancellation?.Dispose();
+        _cancellation = new CancellationTokenSource();
+        _snapshot = IncidentRunSnapshot.Ready(_selected) with
+        {
+            IsRunning = true,
+            Status = "Building a clean incident-specific transient model."
+        };
+        Progress<IncidentRunSnapshot> progress = new(snapshot =>
+        {
+            _snapshot = snapshot;
+            _ = InvokeAsync(StateHasChanged);
+        });
+        try
+        {
+            _snapshot = await Runner.RunAsync(_selected.Kind, progress, _cancellation.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            _snapshot = _snapshot with
+            {
+                IsRunning = false,
+                Status = "Run stopped. Start again to rebuild a clean scenario."
+            };
+        }
+        catch (Exception exception)
+        {
+            _snapshot = _snapshot with
+            {
+                IsRunning = false,
+                Status = $"Solver stopped before completion. {exception.Message}"
+            };
+        }
+    }
+
+    private void Stop() => _cancellation?.Cancel();
+
+    private IReadOnlyList<ChartSeries> Series(
+        Func<IncidentSample, double> selector,
+        string name,
+        string color) => new[]
+    {
+        new ChartSeries(name, color,
+            _snapshot.Samples.Select(sample => sample.Time).ToArray(),
+            _snapshot.Samples.Select(selector).ToArray())
+    };
+
+    private IReadOnlyList<ChartSeries> CuttingsSeries()
+    {
+        List<ChartSeries> series = new()
+        {
+            new ChartSeries("Suspended", "#f59e0b",
+            _snapshot.Samples.Select(sample => sample.Time).ToArray(),
+            _snapshot.Samples.Select(sample => 100.0 * sample.MaximumSuspendedFraction).ToArray()),
+            new ChartSeries("Deposited bed", "#ef4444",
+            _snapshot.Samples.Select(sample => sample.Time).ToArray(),
+            _snapshot.Samples.Select(sample => 100.0 * sample.MaximumBedAreaFraction).ToArray())
+        };
+        if (_selected.Kind == IncidentScenarioKind.AnnularPackOff)
+        {
+            series.Add(new ChartSeries("Packed area", "#22c55e",
+                _snapshot.Samples.Select(sample => sample.Time).ToArray(),
+                _snapshot.Samples.Select(sample => 100.0 * sample.IncidentSeverity).ToArray()));
+        }
+        return series;
+    }
+
+    private IReadOnlyList<ChartSeries> FlowSeries() => new[]
+    {
+        new ChartSeries("Inlet command", "#2dd4bf",
+            _snapshot.Samples.Select(sample => sample.Time).ToArray(),
+            _snapshot.Samples.Select(sample => 60_000.0 * sample.CommandedFlowRate).ToArray()),
+        new ChartSeries("Actual bit flow", "#67e8f9",
+            _snapshot.Samples.Select(sample => sample.Time).ToArray(),
+            _snapshot.Samples.Select(sample => 60_000.0 * sample.ActualBitFlowRate).ToArray())
+    };
+
+    private IReadOnlyList<ChartSeries> IncidentLoadSeries() => new[]
+    {
+        new ChartSeries("Axial incident force (kN)", "#38bdf8",
+            _snapshot.Samples.Select(sample => sample.Time).ToArray(),
+            _snapshot.Samples.Select(sample => sample.IncidentForce / 1.0e3).ToArray()),
+        new ChartSeries("Incident torque (kN·m)", "#e879f9",
+            _snapshot.Samples.Select(sample => sample.Time).ToArray(),
+            _snapshot.Samples.Select(sample => sample.IncidentTorque / 1.0e3).ToArray())
+    };
+
+    private double SeverityValue(double value) => _selected.Kind == IncidentScenarioKind.BoreholeWashout
+        ? 1_000.0 * value
+        : 100.0 * value;
+
+    private string FormatSeverity(double value) => _selected.Kind == IncidentScenarioKind.BoreholeWashout
+        ? $"{1_000.0 * value:F1} mm"
+        : $"{100.0 * value:F1} %";
+
+    private static double Rpm(double radiansPerSecond) =>
+        radiansPerSecond * 60.0 / (2.0 * Math.PI);
+
+    public ValueTask DisposeAsync()
+    {
+        _cancellation?.Cancel();
+        _cancellation?.Dispose();
+        return ValueTask.CompletedTask;
+    }
+}

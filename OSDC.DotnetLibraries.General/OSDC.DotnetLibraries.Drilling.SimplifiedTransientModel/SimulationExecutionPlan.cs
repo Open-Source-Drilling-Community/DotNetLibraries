@@ -25,7 +25,12 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
         bool SubBitGelPressureEnabled,
         bool FloatValveEnabled,
         bool FullWellGelEnabled = false,
-        bool MudPropertyVariationEnabled = false)
+        bool MudPropertyVariationEnabled = false,
+        bool LedgeIncidentEnabled = false,
+        bool AnnularPackOffEnabled = false,
+        bool BedObstructionEnabled = false,
+        bool BoreholeWashoutEnabled = false,
+        bool BoreholeCollapseEnabled = false)
     {
         public static SimulationExecutionPlan FromSpecification(SimulationSpecification specification)
         {
@@ -46,7 +51,12 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
                 specification.Hydraulics.SubBitGelPressure != null,
                 specification.FloatValve != null,
                 specification.Hydraulics.FullWellGel != null,
-                specification.MudPropertyVariation != null);
+                specification.MudPropertyVariation != null,
+                specification.LedgeIncident != null,
+                specification.Cuttings?.PackOff != null,
+                specification.Cuttings?.BedObstruction != null,
+                specification.BoreholeWashout != null,
+                specification.BoreholeCollapse != null);
         }
 
         public ValidationResult ValidateCompatibility()
@@ -75,6 +85,45 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
                 result.AddWarning(
                     "EXECUTION_DISABLED_MECHANICS_BIT_ROCK",
                     "The configured bit-rock state remains frozen while mechanics is disabled.");
+            }
+            if (LedgeIncidentEnabled && Mechanics != MechanicalDynamicsMode.Transient)
+            {
+                result.AddError(
+                    "LEDGE_REQUIRES_TRANSIENT_MECHANICS",
+                    "A ledge incident requires transient mechanical dynamics.");
+            }
+            if (AnnularPackOffEnabled &&
+                (Hydraulics != HydraulicDynamicsMode.Transient || Cuttings != CuttingsTransportMode.Transient))
+            {
+                result.AddError(
+                    "PACK_OFF_TRANSIENT_COUPLING_REQUIRED",
+                    "Annular pack-off requires transient hydraulics and transient cuttings transport.");
+            }
+            if (BedObstructionEnabled &&
+                (Mechanics != MechanicalDynamicsMode.Transient ||
+                 Hydraulics != HydraulicDynamicsMode.Transient ||
+                 Cuttings != CuttingsTransportMode.Transient))
+            {
+                result.AddError(
+                    "BED_OBSTRUCTION_TRANSIENT_COUPLING_REQUIRED",
+                    "High-inclination bed obstruction requires transient mechanics, hydraulics, and cuttings transport.");
+            }
+            if (BoreholeWashoutEnabled &&
+                (Hydraulics != HydraulicDynamicsMode.Transient ||
+                 Cuttings != CuttingsTransportMode.Transient))
+            {
+                result.AddError(
+                    "WASHOUT_TRANSIENT_COUPLING_REQUIRED",
+                    "Borehole washout requires transient hydraulics and transient cuttings transport.");
+            }
+            if (BoreholeCollapseEnabled &&
+                (Mechanics != MechanicalDynamicsMode.Transient ||
+                 Hydraulics != HydraulicDynamicsMode.Transient ||
+                 Cuttings != CuttingsTransportMode.Transient))
+            {
+                result.AddError(
+                    "COLLAPSE_TRANSIENT_COUPLING_REQUIRED",
+                    "Borehole collapse requires transient mechanics, hydraulics, and cuttings transport.");
             }
             if (Hydraulics == HydraulicDynamicsMode.Disabled && SubBitGelPressureEnabled)
             {

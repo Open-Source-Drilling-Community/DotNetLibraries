@@ -146,7 +146,10 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
             FloatValveSpecification? floatValve = null,
             TransientHeatTransferOptions? heatTransfer = null,
             MudPropertyVariationOptions? mudPropertyVariation = null,
-            SimulationCalibration? calibration = null)
+            SimulationCalibration? calibration = null,
+            LedgeIncidentOptions? ledgeIncident = null,
+            BoreholeWashoutOptions? boreholeWashout = null,
+            BoreholeCollapseOptions? boreholeCollapse = null)
         {
             Initialization = initialization ?? throw new ArgumentNullException(nameof(initialization));
             Grid = grid ?? throw new ArgumentNullException(nameof(grid));
@@ -166,6 +169,9 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
             HeatTransfer = heatTransfer;
             MudPropertyVariation = mudPropertyVariation;
             Calibration = calibration;
+            LedgeIncident = ledgeIncident;
+            BoreholeWashout = boreholeWashout;
+            BoreholeCollapse = boreholeCollapse;
         }
 
         public InitializationGeometry Initialization { get; }
@@ -187,6 +193,9 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
         public TransientHeatTransferOptions? HeatTransfer { get; }
         public MudPropertyVariationOptions? MudPropertyVariation { get; }
         public SimulationCalibration? Calibration { get; }
+        public LedgeIncidentOptions? LedgeIncident { get; }
+        public BoreholeWashoutOptions? BoreholeWashout { get; }
+        public BoreholeCollapseOptions? BoreholeCollapse { get; }
         public BitRockModelKind? ConfiguredBitRockModelKind =>
             BitRock != null ? BitRockModelKind.Mse :
             DetournayBitRock != null ? BitRockModelKind.DetournayStribeck : null;

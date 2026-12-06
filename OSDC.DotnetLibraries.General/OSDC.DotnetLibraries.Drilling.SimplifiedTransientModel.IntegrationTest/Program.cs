@@ -10,6 +10,149 @@ string casePath = Path.Combine(AppContext.BaseDirectory, "CaseData", "EightInchD
 string playbackCasePath = Path.Combine(AppContext.BaseDirectory, "CaseData", "AnonymizedPlaybackCase.xml");
 string playbackDataPath = Path.Combine(AppContext.BaseDirectory, "CaseData", "AnonymizedPlayback.csv");
 
+if (args.Contains("--incident-smoke", StringComparer.OrdinalIgnoreCase))
+{
+    int option = Array.FindIndex(args, value =>
+        value.Equals("--incident-smoke", StringComparison.OrdinalIgnoreCase));
+    IncidentScenarioKind kind = option + 1 < args.Length &&
+        Enum.TryParse(args[option + 1], ignoreCase: true, out IncidentScenarioKind requested)
+            ? requested
+            : IncidentScenarioKind.UpwardLedge;
+    IncidentSimulationRunner runner = new(playbackCasePath);
+    IncidentRunSnapshot result = await runner.RunAsync(kind, null, CancellationToken.None);
+    IncidentSample? final = result.Samples.LastOrDefault();
+    double maximumSeverity = result.Samples.Select(sample => sample.IncidentSeverity)
+        .DefaultIfEmpty(0.0).Max();
+    double maximumBitFlow = result.Samples.Select(sample => Math.Abs(sample.ActualBitFlowRate))
+        .DefaultIfEmpty(0.0).Max();
+    Console.WriteLine($"INCIDENT_SMOKE: kind={kind}, complete={result.IsComplete}, " +
+        $"samples={result.Samples.Count}, time={final?.Time:F1}s, maxSeverity={maximumSeverity:R}, " +
+        $"maxBitFlow={maximumBitFlow:R}m3/s, status={result.Status}");
+    foreach (IGrouping<string, IncidentSample> phase in result.Samples.GroupBy(sample => sample.Phase))
+    {
+        IncidentSample first = phase.First();
+        IncidentSample last = phase.Last();
+        Console.WriteLine($"INCIDENT_PHASE: name={phase.Key}, start={first.Time:F1}s, end={last.Time:F1}s, " +
+            $"sppStart={first.StandpipePressure / 1.0e5:F2}bar, " +
+            $"sppEnd={last.StandpipePressure / 1.0e5:F2}bar, " +
+            $"sppMax={phase.Max(sample => sample.StandpipePressure) / 1.0e5:F2}bar, " +
+            $"obstructionLossStart={first.ObstructionPressureLoss / 1.0e5:F2}bar, " +
+            $"obstructionLossEnd={last.ObstructionPressureLoss / 1.0e5:F2}bar, " +
+            $"packedVolumeStart={first.TotalPackedVolume:R}, packedVolumeEnd={last.TotalPackedVolume:R}, " +
+            $"bitFlowMean={phase.Average(sample => sample.ActualBitFlowRate) * 60_000.0:F1}L/min, " +
+            $"bitFlowMin={phase.Min(sample => sample.ActualBitFlowRate) * 60_000.0:F1}L/min, " +
+            $"bitFlowMax={phase.Max(sample => sample.ActualBitFlowRate) * 60_000.0:F1}L/min, " +
+            $"severityStart={first.IncidentSeverity:R}, severityEnd={last.IncidentSeverity:R}, " +
+            $"severityMax={phase.Max(sample => sample.IncidentSeverity):R}");
+    }
+    bool incidentBehaviorValid = true;
+    if (kind == IncidentScenarioKind.AnnularPackOff)
+    {
+        IncidentSample[] formation = result.Samples
+            .Where(sample => sample.Phase == "Generate cuttings at low flow").ToArray();
+        IncidentSample[] lowFlowPull = result.Samples
+            .Where(sample => sample.Phase == "Low-flow 10 m pull").ToArray();
+        IncidentSample[] lowFlowRunDown = result.Samples
+            .Where(sample => sample.Phase == "Low-flow 10 m run down").ToArray();
+        IncidentSample[] pull = result.Samples
+            .Where(sample => sample.Phase == "High-flow 10 m pull").ToArray();
+        IncidentSample[] runDown = result.Samples
+            .Where(sample => sample.Phase == "High-flow 10 m run down").ToArray();
+        const double mitigationFlowRate = 2_500.0 / 60_000.0;
+        bool recoveredBitFlowStable = runDown.Length > 1 &&
+            runDown.Min(sample => sample.ActualBitFlowRate) >= 0.95 * mitigationFlowRate &&
+            runDown.Max(sample => sample.ActualBitFlowRate) <= 1.05 * mitigationFlowRate;
+        IncidentSample[] baseline = result.Samples
+            .Where(sample => sample.Phase == "Stabilize low-flow circulation" && sample.Time >= 40.0)
+            .ToArray();
+        double lowFlowBaselineSpp = baseline.Length > 0
+            ? baseline.Average(sample => sample.StandpipePressure)
+            : 0.0;
+        double lowFlowPackedSpp = lowFlowRunDown.Length > 0
+            ? lowFlowRunDown.Max(sample => sample.StandpipePressure)
+            : 0.0;
+        double restrictionBeforeMitigation = lowFlowRunDown.Length > 0
+            ? lowFlowRunDown.Max(sample => sample.ObstructionPressureLoss)
+            : 0.0;
+        double restrictionAfterMitigation = runDown.Length > 0
+            ? runDown[^1].ObstructionPressureLoss
+            : double.PositiveInfinity;
+        double mitigationSppDrop = pull.Length > 0 && runDown.Length > 0
+            ? pull.Max(sample => sample.StandpipePressure) - runDown[^1].StandpipePressure
+            : 0.0;
+        incidentBehaviorValid = baseline.Length > 1 && formation.Length > 1 && lowFlowPull.Length > 1 &&
+            lowFlowRunDown.Length > 1 && pull.Length > 1 &&
+            lowFlowPackedSpp - lowFlowBaselineSpp > 5.0e5 &&
+            restrictionBeforeMitigation > 5.0e5 &&
+            restrictionAfterMitigation < 0.5 * restrictionBeforeMitigation &&
+            mitigationSppDrop > 10.0e5 &&
+            runDown[^1].IncidentSeverity < 0.1 * lowFlowRunDown[^1].IncidentSeverity &&
+            recoveredBitFlowStable;
+        Console.WriteLine($"PACK_OFF_SIGNATURE: valid={incidentBehaviorValid}, " +
+            $"lowFlowSppRise={(lowFlowPackedSpp - lowFlowBaselineSpp) / 1.0e5:F2}bar, " +
+            $"restrictionBeforeMitigation={restrictionBeforeMitigation / 1.0e5:F2}bar, " +
+            $"restrictionAfterMitigation={restrictionAfterMitigation / 1.0e5:F2}bar, " +
+            $"mitigationSppDrop={mitigationSppDrop / 1.0e5:F2}bar, " +
+            $"recoveredBitFlowStable={recoveredBitFlowStable}, " +
+            $"recoveredBitFlowRange=" +
+            $"{(runDown.Length > 0 ? runDown.Min(sample => sample.ActualBitFlowRate) * 60_000.0 : 0.0):F1}-" +
+            $"{(runDown.Length > 0 ? runDown.Max(sample => sample.ActualBitFlowRate) * 60_000.0 : 0.0):F1}L/min");
+    }
+    else if (kind == IncidentScenarioKind.CuttingsBedObstruction)
+    {
+        IncidentSample[] baseline = result.Samples
+            .Where(sample => sample.Phase == "Stabilize circulation above the bed" && sample.Time >= 20.0)
+            .ToArray();
+        IncidentSample[] bulldoze = result.Samples
+            .Where(sample => sample.Phase == "Bulldoze bed during 10 m pull").ToArray();
+        IncidentSample[] compact = result.Samples
+            .Where(sample => sample.Phase == "Compact bed during 10 m run down").ToArray();
+        IncidentSample[] recovery = result.Samples
+            .Where(sample => sample.Phase == "High-flow rotating 10 m run down").ToArray();
+        double baselineSpp = baseline.Length > 0
+            ? baseline.Average(sample => sample.StandpipePressure)
+            : 0.0;
+        double packedSpp = bulldoze.Concat(compact)
+            .Select(sample => sample.StandpipePressure).DefaultIfEmpty(0.0).Max();
+        double obstructionBeforeMitigation = bulldoze.Concat(compact)
+            .Select(sample => sample.ObstructionPressureLoss).DefaultIfEmpty(0.0).Max();
+        double obstructionAfterMitigation = recovery.Length > 0
+            ? recovery[^1].ObstructionPressureLoss
+            : double.PositiveInfinity;
+        double severityBeforeMitigation = compact.Length > 0
+            ? compact[^1].IncidentSeverity
+            : 0.0;
+        double severityAfterMitigation = recovery.Length > 0
+            ? recovery[^1].IncidentSeverity
+            : double.PositiveInfinity;
+        const double mitigationFlowRate = 2_500.0 / 60_000.0;
+        bool recoveredBitFlowStable = recovery.Length > 1 &&
+            recovery.Min(sample => sample.ActualBitFlowRate) >= 0.95 * mitigationFlowRate &&
+            recovery.Max(sample => sample.ActualBitFlowRate) <= 1.05 * mitigationFlowRate;
+        incidentBehaviorValid = baseline.Length > 1 && bulldoze.Length > 1 && compact.Length > 1 &&
+            recovery.Length > 1 &&
+            packedSpp - baselineSpp > 8.0e5 &&
+            obstructionBeforeMitigation > 5.0e5 &&
+            obstructionAfterMitigation < 0.1 * obstructionBeforeMitigation &&
+            severityBeforeMitigation > 0.0 &&
+            severityAfterMitigation < 0.1 * severityBeforeMitigation &&
+            recoveredBitFlowStable;
+        Console.WriteLine($"BED_OBSTRUCTION_SIGNATURE: valid={incidentBehaviorValid}, " +
+            $"sppRise={(packedSpp - baselineSpp) / 1.0e5:F2}bar, " +
+            $"obstructionBeforeMitigation={obstructionBeforeMitigation / 1.0e5:F2}bar, " +
+            $"obstructionAfterMitigation={obstructionAfterMitigation / 1.0e5:F2}bar, " +
+            $"severityReduction=" +
+            $"{(severityBeforeMitigation > 0.0 ? 100.0 * (1.0 - severityAfterMitigation / severityBeforeMitigation) : 0.0):F1}%, " +
+            $"recoveredBitFlowStable={recoveredBitFlowStable}");
+    }
+    if (!result.IsComplete || result.Samples.Count < 2 || maximumSeverity <= 0.0 ||
+        !incidentBehaviorValid)
+    {
+        Environment.ExitCode = 1;
+    }
+    return;
+}
+
 if (args.Contains("--pressure-continuity-smoke", StringComparer.OrdinalIgnoreCase))
 {
     int casePathOption = Array.FindIndex(args, value =>
@@ -1256,7 +1399,9 @@ builder.Services.AddRazorComponents().AddInteractiveServerComponents();
 // Keep local ASP.NET test keys in disposable build output, not the user profile.
 builder.Services.AddDataProtection().PersistKeysToFileSystem(
     new DirectoryInfo(Path.Combine(AppContext.BaseDirectory, ".data-protection-keys")));
-builder.Services.AddSingleton(new EightInchSimulationSession(
+// Construct the individual harnesses only when their route is opened. This lets the
+// incident laboratory run independently of the legacy 8.5-inch manual-viewer fixture.
+builder.Services.AddSingleton(_ => new EightInchSimulationSession(
     casePath,
     rheologyModelKind: args.Contains("--herschel-bulkley", StringComparer.OrdinalIgnoreCase)
         ? RheologyModelKind.HerschelBulkley
@@ -1268,6 +1413,7 @@ builder.Services.AddSingleton(new EightInchSimulationSession(
     cuttingsTransportMode: SelectCuttingsTransportMode(args)));
 builder.Services.AddSingleton<MetricUnitService>();
 builder.Services.AddSingleton(new CalibratedPlaybackService(playbackCasePath, playbackDataPath));
+builder.Services.AddSingleton(new IncidentSimulationRunner(playbackCasePath));
 
 WebApplication app = builder.Build();
 if (!app.Environment.IsDevelopment())

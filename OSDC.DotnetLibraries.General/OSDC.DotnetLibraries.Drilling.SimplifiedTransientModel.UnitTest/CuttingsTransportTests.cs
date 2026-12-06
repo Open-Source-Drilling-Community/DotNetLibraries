@@ -173,6 +173,28 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel.UnitTest
         }
 
         [Test]
+        public void DistributedWashoutSourceIsConservedAndInjectedInItsLocalCell()
+        {
+            TransportParts parts = CreateParts();
+            CuttingsTransportSystem transport = new(parts.Specification, parts.Geometry, parts.Hydraulics);
+            double[] distributedSource = new double[parts.Geometry.Cells.Count];
+            distributedSource[^2] = 1.5e-6;
+
+            CuttingsTransportStepResult result = transport.Advance(
+                0.1,
+                parts.Hydraulics,
+                new CuttingsTransportInputs(
+                    0.0,
+                    DistributedSolidVolumeRate: distributedSource));
+
+            Assert.That(result.IsSuccess, Is.True, JoinIssues(result.Validation));
+            Assert.That(result.Snapshot.CumulativeGeneratedVolume,
+                Is.EqualTo(0.1 * distributedSource.Sum()).Within(1.0e-15));
+            Assert.That(result.Snapshot.SuspendedSolidArea[^2], Is.GreaterThan(0.0));
+            Assert.That(result.Snapshot.SolidVolumeResidual, Is.Zero.Within(1.0e-12));
+        }
+
+        [Test]
         public void CorrelationsAreReusedUntilConfiguredRefreshInterval()
         {
             TransportParts parts = CreateParts(correlationRefreshInterval: 0.25);
@@ -312,6 +334,288 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel.UnitTest
         }
 
         [Test]
+        public void HighSuspendedConcentrationFormsConservativeLowInclinationPack()
+        {
+            AnnularPackOffSpecification packOff = new(
+                PackingTime: 1.0,
+                ClearingTime: 10.0,
+                BaseMobilizationPressureGradient: 1.0e9);
+            TransportParts parts = CreateParts(0.0, 0.0, packOff: packOff);
+            double[] concentration = Enumerable.Repeat(0.20, parts.Geometry.Cells.Count).ToArray();
+            CuttingsTransportSystem transport = new(
+                parts.Specification,
+                parts.Geometry,
+                parts.Hydraulics,
+                new CuttingsTransportInitialState(concentration));
+            CuttingsTransportSnapshot before = transport.GetSnapshot();
+
+            CuttingsTransportStepResult result = transport.Advance(
+                0.5, parts.Hydraulics, new CuttingsTransportInputs(0.0, 0.0));
+
+            Assert.That(result.IsSuccess, Is.True, JoinIssues(result.Validation));
+            Assert.That(result.Snapshot.TotalPackedVolume, Is.GreaterThan(0.0));
+            Assert.That(result.Snapshot.PackOffState, Has.Some.EqualTo(AnnularPackOffState.Unstable));
+            Assert.That(result.Snapshot.TotalSuspendedVolume + result.Snapshot.TotalDepositedVolume +
+                result.Snapshot.TotalPackedVolume + result.Snapshot.CumulativeOutletVolume,
+                Is.EqualTo(before.TotalSuspendedVolume + before.TotalDepositedVolume + before.TotalPackedVolume)
+                    .Within(1.0e-12));
+            Assert.That(result.Snapshot.SolidVolumeResidual, Is.Zero.Within(1.0e-12));
+        }
+
+        [Test]
+        public void PackOffIsSuppressedAboveInclinationBlend()
+        {
+            TransportParts parts = CreateParts(
+                60.0 * System.Math.PI / 180.0,
+                0.0,
+                packOff: new AnnularPackOffSpecification(PackingTime: 1.0));
+            double[] concentration = Enumerable.Repeat(0.20, parts.Geometry.Cells.Count).ToArray();
+            CuttingsTransportSystem transport = new(
+                parts.Specification,
+                parts.Geometry,
+                parts.Hydraulics,
+                new CuttingsTransportInitialState(concentration));
+
+            CuttingsTransportStepResult result = transport.Advance(
+                0.5, parts.Hydraulics, new CuttingsTransportInputs(0.0, 0.0));
+
+            Assert.That(result.IsSuccess, Is.True, JoinIssues(result.Validation));
+            Assert.That(result.Snapshot.TotalPackedVolume, Is.Zero.Within(1.0e-14));
+        }
+
+        [Test]
+        public void PackOffHydraulicLossStrengthensWithPackingAndVanishesAboveInclinationBlend()
+        {
+            AnnularPackOffSpecification specification = new();
+
+            AnnularPackOffHydraulicResult lightPack = AnnularPackOffHydraulics.Evaluate(
+                specification, 0.10, 0.0, 1200.0, 0.05, 0.5);
+            AnnularPackOffHydraulicResult heavyPack = AnnularPackOffHydraulics.Evaluate(
+                specification, 0.50, 0.0, 1200.0, 0.05, 0.5);
+            AnnularPackOffHydraulicResult highInclination = AnnularPackOffHydraulics.Evaluate(
+                specification, 0.50, specification.ZeroPackOffInclination,
+                1200.0, 0.05, 0.5);
+
+            Assert.That(double.IsFinite(lightPack.PressureGradient), Is.True);
+            Assert.That(double.IsFinite(heavyPack.PressureGradient), Is.True);
+            Assert.That(heavyPack.PressureGradient, Is.GreaterThan(lightPack.PressureGradient));
+            Assert.That(heavyPack.Permeability, Is.LessThan(lightPack.Permeability));
+            Assert.That(highInclination.PressureGradient, Is.Zero.Within(1.0e-12));
+        }
+
+        [Test]
+        public void ExcessAnnularPressureGradientReentrainsModeratePack()
+        {
+            AnnularPackOffSpecification packOff = new(
+                PackingTime: 1.0,
+                ClearingTime: 1.0,
+                BaseMobilizationPressureGradient: 2.0e4);
+            TransportParts parts = CreateParts(0.0, 0.0, packOff: packOff);
+            double[] concentration = Enumerable.Repeat(0.20, parts.Geometry.Cells.Count).ToArray();
+            CuttingsTransportSystem transport = new(
+                parts.Specification,
+                parts.Geometry,
+                parts.Hydraulics,
+                new CuttingsTransportInitialState(concentration));
+            CuttingsTransportStepResult formed = transport.Advance(
+                0.5, parts.Hydraulics, new CuttingsTransportInputs(0.0, 0.0));
+            Assert.That(formed.IsSuccess, Is.True, JoinIssues(formed.Validation));
+            Assert.That(formed.Snapshot.TotalPackedVolume, Is.GreaterThan(0.0));
+
+            double referenceDepth = parts.Geometry.Cells[0].CenterMeasuredDepth;
+            double[] clearingPressure = parts.Hydraulics.AnnularCellPressure
+                .Select((pressure, index) => pressure + 2.0e5 *
+                    (parts.Geometry.Cells[index].CenterMeasuredDepth - referenceDepth))
+                .ToArray();
+            HydraulicTransientSnapshot clearingHydraulics = parts.Hydraulics with
+            {
+                AnnularCellPressure = clearingPressure
+            };
+            CuttingsTransportStepResult cleared = transport.Advance(
+                0.5, clearingHydraulics, new CuttingsTransportInputs(0.0, 0.0));
+
+            Assert.That(cleared.IsSuccess, Is.True, JoinIssues(cleared.Validation));
+            Assert.That(cleared.Snapshot.TotalPackedVolume,
+                Is.LessThan(formed.Snapshot.TotalPackedVolume));
+            Assert.That(cleared.Snapshot.SolidVolumeResidual, Is.Zero.Within(1.0e-12));
+        }
+
+        [Test]
+        public void AxialReciprocationCanClearPackWhenHydraulicGradientAloneCannot()
+        {
+            AnnularPackOffSpecification packOff = new(
+                PackingTime: 1.0,
+                ClearingTime: 1.0,
+                BaseMobilizationPressureGradient: 1.0e9,
+                ReciprocationClearingMultiplier: 2.0,
+                ReferenceReciprocationSpeed: 0.1);
+            TransportParts parts = CreateParts(0.0, 0.0, packOff: packOff);
+            double[] concentration = Enumerable.Repeat(0.20, parts.Geometry.Cells.Count).ToArray();
+            CuttingsTransportSystem transport = new(
+                parts.Specification,
+                parts.Geometry,
+                parts.Hydraulics,
+                new CuttingsTransportInitialState(concentration));
+            CuttingsTransportStepResult formed = transport.Advance(
+                0.5, parts.Hydraulics, new CuttingsTransportInputs(0.0, 0.0));
+            Assert.That(formed.IsSuccess, Is.True, JoinIssues(formed.Validation));
+
+            double[] axialVelocity = Enumerable.Repeat(0.1, parts.Geometry.Cells.Count).ToArray();
+            CuttingsTransportStepResult cleared = transport.Advance(
+                0.5,
+                parts.Hydraulics,
+                new CuttingsTransportInputs(0.0, 0.0, PipeAxialVelocity: axialVelocity));
+
+            Assert.That(cleared.IsSuccess, Is.True, JoinIssues(cleared.Validation));
+            Assert.That(cleared.Snapshot.TotalPackedVolume,
+                Is.LessThan(formed.Snapshot.TotalPackedVolume));
+            Assert.That(cleared.Snapshot.PackOffState, Has.Some.EqualTo(AnnularPackOffState.Clearing));
+            Assert.That(cleared.Snapshot.SolidVolumeResidual, Is.Zero.Within(1.0e-12));
+        }
+
+        [Test]
+        public void HighInclinationBedCompactsConservativelyAboveInstabilityThreshold()
+        {
+            HighInclinationBedObstructionSpecification obstruction = new(CompactionTime: 1.0);
+            TransportParts parts = CreateParts(
+                60.0 * System.Math.PI / 180.0,
+                0.0,
+                initialBedAreaFraction: 0.40,
+                bedObstruction: obstruction);
+            CuttingsTransportSystem transport = new(
+                parts.Specification,
+                parts.Geometry,
+                parts.Hydraulics,
+                new CuttingsTransportInitialState(DepositedBedArea: parts.InitialBedArea));
+            CuttingsTransportSnapshot before = transport.GetSnapshot();
+
+            CuttingsTransportStepResult result = transport.Advance(
+                0.5,
+                parts.Hydraulics,
+                new CuttingsTransportInputs(0.0, BitMeasuredDepth: 95.0));
+
+            Assert.That(result.IsSuccess, Is.True, JoinIssues(result.Validation));
+            Assert.That(result.Snapshot.TotalCompactedBedVolume, Is.GreaterThan(0.0));
+            Assert.That(result.Snapshot.TotalDepositedVolume, Is.LessThan(before.TotalDepositedVolume));
+            Assert.That(result.Snapshot.TotalSuspendedVolume + result.Snapshot.TotalDepositedVolume +
+                result.Snapshot.TotalPackedVolume + result.Snapshot.TotalCompactedBedVolume +
+                result.Snapshot.CumulativeOutletVolume,
+                Is.EqualTo(before.TotalSuspendedVolume + before.TotalDepositedVolume +
+                    before.TotalPackedVolume + before.TotalCompactedBedVolume).Within(1.0e-12));
+            Assert.That(result.Snapshot.SolidVolumeResidual, Is.Zero.Within(1.0e-12));
+        }
+
+        [Test]
+        public void BedObstructionIsInactiveBelowInclinationBlend()
+        {
+            TransportParts parts = CreateParts(
+                30.0 * System.Math.PI / 180.0,
+                0.0,
+                initialBedAreaFraction: 0.40,
+                bedObstruction: new HighInclinationBedObstructionSpecification(CompactionTime: 1.0));
+            CuttingsTransportSystem transport = new(
+                parts.Specification,
+                parts.Geometry,
+                parts.Hydraulics,
+                new CuttingsTransportInitialState(DepositedBedArea: parts.InitialBedArea));
+
+            CuttingsTransportStepResult result = transport.Advance(
+                0.5, parts.Hydraulics, new CuttingsTransportInputs(0.0, BitMeasuredDepth: 95.0));
+
+            Assert.That(result.IsSuccess, Is.True, JoinIssues(result.Validation));
+            Assert.That(result.Snapshot.TotalCompactedBedVolume, Is.Zero.Within(1.0e-14));
+        }
+
+        [Test]
+        public void BedObstructionLoadsOpposeBhaMotionAndRotation()
+        {
+            TransportParts parts = CreateParts(
+                60.0 * System.Math.PI / 180.0,
+                0.0,
+                initialBedAreaFraction: 0.40,
+                bedObstruction: new HighInclinationBedObstructionSpecification(CompactionTime: 0.5));
+            CuttingsTransportSystem transport = new(
+                parts.Specification,
+                parts.Geometry,
+                parts.Hydraulics,
+                new CuttingsTransportInitialState(DepositedBedArea: parts.InitialBedArea));
+            CuttingsTransportStepResult formed = transport.Advance(
+                0.5, parts.Hydraulics, new CuttingsTransportInputs(0.0, BitMeasuredDepth: 95.0));
+            Assert.That(formed.IsSuccess, Is.True, JoinIssues(formed.Validation));
+
+            BedObstructionLoads forward = transport.EvaluateBedObstructionLoads(95.0, 0.1, 10.0);
+            BedObstructionLoads backward = transport.EvaluateBedObstructionLoads(95.0, -0.1, -10.0);
+
+            Assert.That(forward.AxialForce, Is.LessThan(0.0));
+            Assert.That(forward.Torque, Is.LessThan(0.0));
+            Assert.That(backward.AxialForce, Is.GreaterThan(0.0));
+            Assert.That(backward.Torque, Is.GreaterThan(0.0));
+        }
+
+        [Test]
+        public void DownwardBhaMotionBulldozesBedSolidsIntoLeadingCellConservatively()
+        {
+            HighInclinationBedObstructionSpecification obstruction = new(
+                BulldozerEfficiency: 1.0,
+                CompactionTime: 1.0e9,
+                BaseMobilizationPressureGradient: 1.0e9);
+            TransportParts parts = CreateParts(
+                60.0 * System.Math.PI / 180.0,
+                0.0,
+                bedObstruction: obstruction);
+            int source = parts.Geometry.Cells.Count - 2;
+            int target = source + 1;
+            double[] bedArea = new double[parts.Geometry.Cells.Count];
+            bedArea[source] = 0.40 * parts.Geometry.Cells[source].GeometricAnnularArea;
+            double[] openArea = parts.Geometry.Cells.Select((cell, index) =>
+                cell.GeometricAnnularArea - bedArea[index]).ToArray();
+            HydraulicTransientSnapshot hydraulics = parts.Hydraulics with
+            {
+                OpenAnnularArea = openArea
+            };
+            CuttingsTransportSystem transport = new(
+                parts.Specification,
+                parts.Geometry,
+                hydraulics,
+                new CuttingsTransportInitialState(DepositedBedArea: bedArea));
+            CuttingsTransportSnapshot before = transport.GetSnapshot();
+            double[] axialVelocity = Enumerable.Repeat(1.0, parts.Geometry.Cells.Count).ToArray();
+
+            CuttingsTransportStepResult result = transport.Advance(
+                0.1,
+                hydraulics,
+                new CuttingsTransportInputs(
+                    0.0,
+                    PipeAxialVelocity: axialVelocity,
+                    BitMeasuredDepth: parts.Geometry.ActiveLength));
+
+            Assert.That(result.IsSuccess, Is.True, JoinIssues(result.Validation));
+            Assert.That(result.Snapshot.CompactedBedSolidArea![target], Is.GreaterThan(0.0));
+            Assert.That(result.Snapshot.DepositedBedArea[source], Is.LessThan(bedArea[source]));
+            Assert.That(result.Snapshot.TotalSuspendedVolume + result.Snapshot.TotalDepositedVolume +
+                result.Snapshot.TotalCompactedBedVolume + result.Snapshot.CumulativeOutletVolume,
+                Is.EqualTo(before.TotalSuspendedVolume + before.TotalDepositedVolume +
+                    before.TotalCompactedBedVolume).Within(1.0e-12));
+        }
+
+        [Test]
+        public void BedObstructionHydraulicLossStrengthensAndIsHighInclinationOnly()
+        {
+            HighInclinationBedObstructionSpecification specification = new();
+            BedObstructionHydraulicResult light = BedObstructionHydraulics.Evaluate(
+                specification, 0.10, System.Math.PI / 2.0, 1200.0, 0.05, 0.5);
+            BedObstructionHydraulicResult heavy = BedObstructionHydraulics.Evaluate(
+                specification, 0.50, System.Math.PI / 2.0, 1200.0, 0.05, 0.5);
+            BedObstructionHydraulicResult lowInclination = BedObstructionHydraulics.Evaluate(
+                specification, 0.50, specification.ZeroBedObstructionInclination,
+                1200.0, 0.05, 0.5);
+
+            Assert.That(heavy.PressureGradient, Is.GreaterThan(light.PressureGradient));
+            Assert.That(heavy.Permeability, Is.LessThan(light.Permeability));
+            Assert.That(lowInclination.PressureGradient, Is.Zero.Within(1.0e-12));
+        }
+
+        [Test]
         public void SupercriticalFlowErodesBedWithoutChangingTotalSolidVolume()
         {
             double flowRate = 0.8 * CalculateLarsen(90.0).CriticalFlowRate;
@@ -407,7 +711,9 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel.UnitTest
             double flowRate = 0.001,
             double initialBedAreaFraction = 0.0,
             double correlationRefreshInterval = 0.0,
-            CuttingsTransportMode transportMode = CuttingsTransportMode.Transient)
+            CuttingsTransportMode transportMode = CuttingsTransportMode.Transient,
+            AnnularPackOffSpecification? packOff = null,
+            HighInclinationBedObstructionSpecification? bedObstruction = null)
         {
             const double bitDepth = 95.0;
             const double bottomHoleDepth = 100.0;
@@ -441,7 +747,9 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel.UnitTest
                 cuttings: CuttingsTransportSpecification.Default with
                 {
                     CorrelationRefreshInterval = correlationRefreshInterval,
-                    TransportMode = transportMode
+                    TransportMode = transportMode,
+                    PackOff = packOff,
+                    BedObstruction = bedObstruction
                 });
             PreparedGrid grid = PreparedGridBuilder.Build(specification).Grid!;
             HydraulicGeometry geometry = HydraulicGeometryBuilder.Build(specification, grid).Geometry!;

@@ -20,6 +20,244 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
         NoCuttings
     }
 
+    public sealed record HighInclinationBedObstructionSpecification(
+        double ActivationBedAreaFraction = 0.25,
+        double BridgingBedAreaFraction = 0.75,
+        double ReleaseBedAreaFraction = 0.18,
+        double CompactedPackingFraction = 0.68,
+        double MaximumObstructionAreaFraction = 0.95,
+        double BulldozerEfficiency = 0.60,
+        double CompactionTime = 5.0,
+        double ClearingTime = 20.0,
+        double EffectiveBhaInteractionLength = 30.0,
+        double AxialYieldPressure = 5.0e4,
+        double AxialDamping = 1.0e5,
+        double RotationalShearPressure = 2.0e4,
+        double RotationalBreakupEnergyDensity = 2.0e5,
+        double ReferencePermeability = 2.0e-9,
+        double PermeabilityExponent = 7.0,
+        double ForchheimerCoefficient = 1.2,
+        double BaseMobilizationPressureGradient = 2.5e4,
+        double CompactedStrengthGrowth = 10.0,
+        double ZeroBedObstructionInclination = 0.6108652381980153,
+        double FullBedObstructionInclination = 0.9599310885968813)
+    {
+        public ValidationResult Validate()
+        {
+            ValidationResult result = new();
+            if (!Fraction(ActivationBedAreaFraction) || !Fraction(BridgingBedAreaFraction) ||
+                !ValidationNumbers.IsFinite(ReleaseBedAreaFraction) || ReleaseBedAreaFraction < 0.0 ||
+                ReleaseBedAreaFraction >= ActivationBedAreaFraction ||
+                BridgingBedAreaFraction <= ActivationBedAreaFraction)
+            {
+                result.AddError("BED_OBSTRUCTION_THRESHOLDS",
+                    "Bed-obstruction thresholds must satisfy 0 <= release < activation < bridging < 1.");
+            }
+            if (!Fraction(CompactedPackingFraction) || !Fraction(MaximumObstructionAreaFraction) ||
+                MaximumObstructionAreaFraction < BridgingBedAreaFraction ||
+                !FractionOrZero(BulldozerEfficiency) || !Positive(CompactionTime) ||
+                !Positive(ClearingTime) || !Positive(EffectiveBhaInteractionLength))
+            {
+                result.AddError("BED_OBSTRUCTION_MATERIAL",
+                    "Packing, obstruction, bulldozer, time, and BHA-length parameters must be physically admissible.");
+            }
+            if (!Positive(AxialYieldPressure) || !Nonnegative(AxialDamping) ||
+                !Positive(RotationalShearPressure) || !Positive(RotationalBreakupEnergyDensity) ||
+                !Positive(ReferencePermeability) || !Nonnegative(PermeabilityExponent) ||
+                !Nonnegative(ForchheimerCoefficient) || !Positive(BaseMobilizationPressureGradient) ||
+                !Nonnegative(CompactedStrengthGrowth))
+            {
+                result.AddError("BED_OBSTRUCTION_COUPLING",
+                    "Mechanical, hydraulic, and breakup parameters must be finite and physically admissible in SI units.");
+            }
+            if (!ValidationNumbers.IsFinite(ZeroBedObstructionInclination) ||
+                !ValidationNumbers.IsFinite(FullBedObstructionInclination) ||
+                ZeroBedObstructionInclination < 0.0 ||
+                FullBedObstructionInclination > System.Math.PI / 2.0 ||
+                FullBedObstructionInclination <= ZeroBedObstructionInclination)
+            {
+                result.AddError("BED_OBSTRUCTION_INCLINATION",
+                    "Bed-obstruction inclination limits must be finite, ordered radians in [0, pi/2].");
+            }
+            return result;
+        }
+
+        private static bool Fraction(double value) =>
+            ValidationNumbers.IsFinite(value) && value > 0.0 && value < 1.0;
+        private static bool FractionOrZero(double value) =>
+            ValidationNumbers.IsFinite(value) && value >= 0.0 && value <= 1.0;
+        private static bool Positive(double value) => ValidationNumbers.IsFinite(value) && value > 0.0;
+        private static bool Nonnegative(double value) => ValidationNumbers.IsFinite(value) && value >= 0.0;
+    }
+
+    public enum BedObstructionState
+    {
+        StableBed,
+        Bulldozing,
+        Unstable,
+        PartiallyObstructed,
+        Bridged,
+        Clearing
+    }
+
+    public sealed record BedObstructionLoads(double AxialForce, double Torque);
+
+    public sealed record BedObstructionHydraulicResult(
+        double Permeability,
+        double PressureGradient,
+        double InclinationWeight);
+
+    public static class BedObstructionHydraulics
+    {
+        public static BedObstructionHydraulicResult Evaluate(
+            HighInclinationBedObstructionSpecification specification,
+            double obstructionAreaFraction,
+            double inclination,
+            double density,
+            double effectiveViscosity,
+            double velocity)
+        {
+            ArgumentNullException.ThrowIfNull(specification);
+            if (!ValidationNumbers.IsFinite(obstructionAreaFraction) || obstructionAreaFraction < 0.0 ||
+                !ValidationNumbers.IsFinite(inclination) || inclination < 0.0 ||
+                inclination > System.Math.PI / 2.0 ||
+                !ValidationNumbers.IsFinite(density) || density <= 0.0 ||
+                !ValidationNumbers.IsFinite(effectiveViscosity) || effectiveViscosity <= 0.0 ||
+                !ValidationNumbers.IsFinite(velocity))
+            {
+                throw new ArgumentOutOfRangeException(nameof(obstructionAreaFraction),
+                    "Bed-obstruction hydraulic inputs must be finite and physically admissible in SI units.");
+            }
+            double ratio = System.Math.Clamp(
+                obstructionAreaFraction / specification.MaximumObstructionAreaFraction, 0.0, 1.0);
+            double permeability = specification.ReferencePermeability *
+                System.Math.Exp(-specification.PermeabilityExponent * ratio);
+            double inclinationWeight = System.Math.Clamp(
+                (inclination - specification.ZeroBedObstructionInclination) /
+                (specification.FullBedObstructionInclination - specification.ZeroBedObstructionInclination),
+                0.0, 1.0);
+            double gradient = inclinationWeight * ratio * (
+                effectiveViscosity * System.Math.Abs(velocity) / permeability +
+                density * specification.ForchheimerCoefficient /
+                System.Math.Sqrt(permeability) * velocity * velocity);
+            return new BedObstructionHydraulicResult(permeability, gradient, inclinationWeight);
+        }
+    }
+
+    /// <summary>
+    /// Low-inclination annular pack-off model. Concentrations and area fractions are dimensionless,
+    /// time constants are s, permeability is m2, and mobilization gradient is Pa/m.
+    /// </summary>
+    public sealed record AnnularPackOffSpecification(
+        double OnsetSuspendedVolumeFraction = 0.08,
+        double JammedSuspendedVolumeFraction = 0.25,
+        double ReleaseSuspendedVolumeFraction = 0.04,
+        double PackedSolidFraction = 0.60,
+        double MaximumPackedAreaFraction = 0.90,
+        double PackingTime = 8.0,
+        double ClearingTime = 15.0,
+        double SlipAmplification = 4.0,
+        double PackedSlipFeedback = 3.0,
+        double ReferencePermeability = 1.0e-9,
+        double PermeabilityExponent = 8.0,
+        double ForchheimerCoefficient = 1.5,
+        double BaseMobilizationPressureGradient = 2.0e4,
+        double PackedStrengthGrowth = 12.0,
+        double FullPackOffInclination = 0.6108652381980153,
+        double ZeroPackOffInclination = 0.9599310885968813,
+        double HydraulicClearingMultiplier = 1.0,
+        double ReciprocationClearingMultiplier = 0.0,
+        double MinimumReciprocationSpeed = 0.0,
+        double ReferenceReciprocationSpeed = 0.1)
+    {
+        public ValidationResult Validate()
+        {
+            ValidationResult result = new();
+            if (!Fraction(OnsetSuspendedVolumeFraction) ||
+                !Fraction(JammedSuspendedVolumeFraction) ||
+                !ValidationNumbers.IsFinite(ReleaseSuspendedVolumeFraction) ||
+                ReleaseSuspendedVolumeFraction < 0.0 ||
+                ReleaseSuspendedVolumeFraction >= OnsetSuspendedVolumeFraction ||
+                JammedSuspendedVolumeFraction <= OnsetSuspendedVolumeFraction)
+            {
+                result.AddError("PACK_OFF_CONCENTRATION",
+                    "Pack-off release, onset, and jammed concentrations must satisfy 0 <= release < onset < jammed < 1.");
+            }
+            if (!Fraction(PackedSolidFraction) || !Fraction(MaximumPackedAreaFraction) ||
+                !Positive(PackingTime) || !Positive(ClearingTime))
+            {
+                result.AddError("PACK_OFF_PACKING",
+                    "Packed solid fraction, maximum area fraction, and exchange time constants must be physically admissible.");
+            }
+            if (!Nonnegative(SlipAmplification) || !Nonnegative(PackedSlipFeedback) ||
+                !Positive(ReferencePermeability) || !Nonnegative(PermeabilityExponent) ||
+                !Nonnegative(ForchheimerCoefficient))
+            {
+                result.AddError("PACK_OFF_TRANSPORT",
+                    "Slip feedback and porous-flow parameters must be finite and physically admissible.");
+            }
+            if (!Positive(BaseMobilizationPressureGradient) || !Nonnegative(PackedStrengthGrowth) ||
+                !Nonnegative(HydraulicClearingMultiplier) ||
+                !Nonnegative(ReciprocationClearingMultiplier) ||
+                !Nonnegative(MinimumReciprocationSpeed) || !Positive(ReferenceReciprocationSpeed) ||
+                MinimumReciprocationSpeed >= ReferenceReciprocationSpeed ||
+                !ValidationNumbers.IsFinite(FullPackOffInclination) ||
+                !ValidationNumbers.IsFinite(ZeroPackOffInclination) ||
+                FullPackOffInclination < 0.0 || ZeroPackOffInclination > System.Math.PI / 2.0 ||
+                ZeroPackOffInclination <= FullPackOffInclination)
+            {
+                result.AddError("PACK_OFF_MOBILIZATION",
+                    "Mobilization strength and inclination-blend limits must be finite and ordered in SI units.");
+            }
+            return result;
+        }
+
+        private static bool Fraction(double value) =>
+            ValidationNumbers.IsFinite(value) && value > 0.0 && value < 1.0;
+        private static bool Positive(double value) => ValidationNumbers.IsFinite(value) && value > 0.0;
+        private static bool Nonnegative(double value) => ValidationNumbers.IsFinite(value) && value >= 0.0;
+    }
+
+    public sealed record AnnularPackOffHydraulicResult(
+        double Permeability,
+        double PressureGradient,
+        double InclinationWeight);
+
+    public static class AnnularPackOffHydraulics
+    {
+        public static AnnularPackOffHydraulicResult Evaluate(
+            AnnularPackOffSpecification specification,
+            double packedAreaFraction,
+            double inclination,
+            double density,
+            double effectiveViscosity,
+            double velocity)
+        {
+            ArgumentNullException.ThrowIfNull(specification);
+            if (!ValidationNumbers.IsFinite(packedAreaFraction) || packedAreaFraction < 0.0 ||
+                !ValidationNumbers.IsFinite(inclination) || inclination < 0.0 || inclination > System.Math.PI / 2.0 ||
+                !ValidationNumbers.IsFinite(density) || density <= 0.0 ||
+                !ValidationNumbers.IsFinite(effectiveViscosity) || effectiveViscosity <= 0.0 ||
+                !ValidationNumbers.IsFinite(velocity))
+            {
+                throw new ArgumentOutOfRangeException(nameof(packedAreaFraction),
+                    "Pack-off hydraulic inputs must be finite and physically admissible in SI units.");
+            }
+            double packedRatio = System.Math.Clamp(
+                packedAreaFraction / specification.MaximumPackedAreaFraction, 0.0, 1.0);
+            double permeability = specification.ReferencePermeability *
+                System.Math.Exp(-specification.PermeabilityExponent * packedRatio);
+            double inclinationWeight = 1.0 - System.Math.Clamp(
+                (inclination - specification.FullPackOffInclination) /
+                (specification.ZeroPackOffInclination - specification.FullPackOffInclination), 0.0, 1.0);
+            double pressureGradient = inclinationWeight * packedRatio * (
+                effectiveViscosity * System.Math.Abs(velocity) / permeability +
+                density * specification.ForchheimerCoefficient /
+                System.Math.Sqrt(permeability) * velocity * velocity);
+            return new AnnularPackOffHydraulicResult(permeability, pressureGradient, inclinationWeight);
+        }
+    }
+
     /// <summary>
     /// SI cuttings configuration. Density is kg/m3, diameter is m, relaxation times are s.
     /// </summary>
@@ -38,7 +276,9 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
         double RelativeSolidVolumeResidualTolerance = 1.0e-10,
         double CorrelationRefreshInterval = 0.0,
         CuttingsDepositionCorrelation DepositionCorrelation = CuttingsDepositionCorrelation.LarsenJalukarBassal,
-        CuttingsTransportMode TransportMode = CuttingsTransportMode.Transient)
+        CuttingsTransportMode TransportMode = CuttingsTransportMode.Transient,
+        AnnularPackOffSpecification? PackOff = null,
+        HighInclinationBedObstructionSpecification? BedObstruction = null)
     {
         public static CuttingsTransportSpecification Default { get; } = new(
             2650.0, 0.005, 0.8, 0.60, 30.0, 30.0, 0.80, 1.0);
@@ -67,6 +307,29 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
                 !ValidationNumbers.IsFinite(CorrelationRefreshInterval) || CorrelationRefreshInterval < 0.0)
             {
                 result.AddError("CUTTINGS_NUMERICAL_OPTIONS", "Cuttings transport and correlation choices, Courant number, substep limit, residual tolerance, and correlation refresh interval are invalid.");
+            }
+            if (PackOff != null)
+            {
+                result.Merge(PackOff.Validate());
+                if (TransportMode != CuttingsTransportMode.Transient)
+                {
+                    result.AddError("PACK_OFF_TRANSIENT_TRANSPORT_REQUIRED",
+                        "Annular pack-off requires transient cuttings transport.");
+                }
+            }
+            if (BedObstruction != null)
+            {
+                result.Merge(BedObstruction.Validate());
+                if (BedObstruction.CompactedPackingFraction < BedPackingFraction)
+                {
+                    result.AddError("BED_OBSTRUCTION_PACKING_ORDER",
+                        "Compacted-bed packing fraction cannot be smaller than loose-bed packing fraction.");
+                }
+                if (TransportMode != CuttingsTransportMode.Transient)
+                {
+                    result.AddError("BED_OBSTRUCTION_TRANSIENT_TRANSPORT_REQUIRED",
+                        "Bed obstruction requires transient cuttings transport.");
+                }
             }
             return result;
         }
@@ -439,12 +702,25 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
 
     public sealed record CuttingsTransportInitialState(
         IReadOnlyList<double>? SuspendedVolumeFraction = null,
-        IReadOnlyList<double>? DepositedBedArea = null);
+        IReadOnlyList<double>? DepositedBedArea = null,
+        IReadOnlyList<double>? PackedSolidArea = null,
+        IReadOnlyList<double>? CompactedBedSolidArea = null);
+
+    public enum AnnularPackOffState
+    {
+        Free,
+        Unstable,
+        Jammed,
+        Clearing
+    }
 
     public sealed record CuttingsTransportInputs(
         double DrilledRockVolumeRate,
         double? RateOfPenetration = null,
-        IReadOnlyList<double>? PipeAngularVelocity = null);
+        IReadOnlyList<double>? PipeAngularVelocity = null,
+        IReadOnlyList<double>? PipeAxialVelocity = null,
+        double? BitMeasuredDepth = null,
+        IReadOnlyList<double>? DistributedSolidVolumeRate = null);
 
     public sealed record CuttingsTransportSnapshot(
         double Time,
@@ -465,7 +741,21 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
         IReadOnlyList<double>? JalukarCriticalVelocityMultiplier = null,
         IReadOnlyList<double>? BassalRemainingCuttingsMultiplier = null,
         long CorrelationRefreshCount = 0,
-        CuttingsTransportMode TransportMode = CuttingsTransportMode.Transient);
+        CuttingsTransportMode TransportMode = CuttingsTransportMode.Transient,
+        IReadOnlyList<double>? PackedSolidArea = null,
+        IReadOnlyList<double>? PackedAreaFraction = null,
+        IReadOnlyList<double>? PackPermeability = null,
+        IReadOnlyList<double>? PackPressureGradient = null,
+        IReadOnlyList<AnnularPackOffState>? PackOffState = null,
+        double TotalPackedVolume = 0.0,
+        IReadOnlyList<double>? CompactedBedSolidArea = null,
+        IReadOnlyList<double>? BedObstructionAreaFraction = null,
+        IReadOnlyList<double>? BedObstructionPermeability = null,
+        IReadOnlyList<double>? BedObstructionPressureGradient = null,
+        IReadOnlyList<BedObstructionState>? BedObstructionState = null,
+        double TotalCompactedBedVolume = 0.0,
+        double BedObstructionAxialForce = 0.0,
+        double BedObstructionTorque = 0.0);
 
     public sealed record CuttingsTransportStepResult(
         CuttingsTransportSnapshot Snapshot,
@@ -492,7 +782,18 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
         private HydraulicGeometry geometry_;
         private double[] suspendedArea_;
         private double[] bedArea_;
+        private double[] packedSolidArea_;
+        private double[] compactedBedSolidArea_;
+        private double[] packPermeability_;
+        private double[] packPressureGradient_;
+        private AnnularPackOffState[] packOffState_;
+        private double[] bedObstructionPermeability_;
+        private double[] bedObstructionPressureGradient_;
+        private BedObstructionState[] bedObstructionState_;
+        private double bedObstructionAxialForce_;
+        private double bedObstructionTorque_;
         private double[] slipVelocity_;
+        private double[] baseSlipVelocity_;
         private double[] cuttingsVelocity_;
         private double[] larsenBlend_;
         private double[] larsenCriticalVelocity_;
@@ -527,34 +828,49 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
             }
             double[] concentration = CopyInitial(initialState?.SuspendedVolumeFraction, count, "suspended concentration");
             bedArea_ = CopyInitial(initialState?.DepositedBedArea, count, "deposited bed area");
+            packedSolidArea_ = CopyInitial(initialState?.PackedSolidArea, count, "packed solid area");
+            compactedBedSolidArea_ = CopyInitial(
+                initialState?.CompactedBedSolidArea, count, "compacted bed solid area");
             suspendedArea_ = new double[count];
             for (int index = 0; index < count; index++)
             {
                 if (concentration[index] < 0.0 || concentration[index] > 1.0 ||
-                    bedArea_[index] > options_.MaximumBedAreaFraction * geometry.Cells[index].GeometricAnnularArea)
+                    bedArea_[index] > options_.MaximumBedAreaFraction * geometry.Cells[index].GeometricAnnularArea ||
+                    packedSolidArea_[index] > MaximumPackedSolidArea(index) ||
+                    compactedBedSolidArea_[index] > MaximumCompactedBedSolidArea(index))
                 {
                     throw new ArgumentOutOfRangeException(nameof(initialState), "Initial cuttings concentration or bed area is outside its physical range.");
                 }
                 double hydraulicBedArea = geometry.Cells[index].GeometricAnnularArea - hydraulics.OpenAnnularArea[index];
-                if (System.Math.Abs(bedArea_[index] - hydraulicBedArea) >
+                if (System.Math.Abs(bedArea_[index] + PackedBulkArea(index) +
+                    CompactedBedBulkArea(index) - hydraulicBedArea) >
                     1.0e-10 * System.Math.Max(geometry.Cells[index].GeometricAnnularArea, 1.0e-12))
                 {
                     throw new ArgumentException("Initial transport bed area must match the bed-reduced hydraulic open area.", nameof(initialState));
                 }
-                suspendedArea_[index] = concentration[index] * hydraulics.OpenAnnularArea[index];
+                suspendedArea_[index] = concentration[index] *
+                    System.Math.Max(1.0e-12, hydraulics.OpenAnnularArea[index]);
             }
             slipVelocity_ = new double[count];
+            baseSlipVelocity_ = new double[count];
             cuttingsVelocity_ = new double[count];
             larsenBlend_ = new double[count];
             larsenCriticalVelocity_ = new double[count];
             larsenEquilibriumBedArea_ = new double[count];
             jalukarCriticalVelocityMultiplier_ = Enumerable.Repeat(1.0, count).ToArray();
             bassalRemainingCuttingsMultiplier_ = Enumerable.Repeat(1.0, count).ToArray();
+            packPermeability_ = Enumerable.Repeat(double.PositiveInfinity, count).ToArray();
+            packPressureGradient_ = new double[count];
+            packOffState_ = new AnnularPackOffState[count];
+            bedObstructionPermeability_ = Enumerable.Repeat(double.PositiveInfinity, count).ToArray();
+            bedObstructionPressureGradient_ = new double[count];
+            bedObstructionState_ = new BedObstructionState[count];
             faceVelocityBuffer_ = new double[count + 1];
             fluxBuffer_ = new double[count + 1];
             updatedAreaBuffer_ = new double[count];
             correlationsInitialized_ = false;
-            initialSolidVolume_ = TotalSuspendedVolume() + TotalBedVolume();
+            initialSolidVolume_ = TotalSuspendedVolume() + TotalBedVolume() +
+                TotalPackedVolume() + TotalCompactedBedVolume();
         }
 
         public double Time => time_;
@@ -567,7 +883,8 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
         public void RebaseTime()
         {
             time_ = 0.0;
-            initialSolidVolume_ = TotalSuspendedVolume() + TotalBedVolume();
+            initialSolidVolume_ = TotalSuspendedVolume() + TotalBedVolume() +
+                TotalPackedVolume() + TotalCompactedBedVolume();
             cumulativeGeneratedVolume_ = 0.0;
             cumulativeOutletVolume_ = 0.0;
         }
@@ -604,9 +921,13 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
             HydraulicGeometry oldGeometry = geometry_;
             double oldSuspendedVolume = TotalSuspendedVolume();
             double oldBedVolume = TotalBedVolume();
+            double oldPackedVolume = TotalPackedVolume();
+            double oldCompactedVolume = TotalCompactedBedVolume();
             int count = newGeometry.Cells.Count;
             double[] newSuspendedArea = new double[count];
             double[] newBedArea = new double[count];
+            double[] newPackedSolidArea = new double[count];
+            double[] newCompactedBedSolidArea = new double[count];
             double[] oldBedSolidArea = bedArea_.Select(area =>
                 area * options_.BedPackingFraction).ToArray();
             double newEnd = newGeometry.Cells[^1].EndMeasuredDepth;
@@ -623,6 +944,10 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
                     cell.EndMeasuredDepth);
                 newSuspendedArea[index] = suspendedVolume / cell.Length;
                 newBedArea[index] = bedSolidVolume / (options_.BedPackingFraction * cell.Length);
+                newPackedSolidArea[index] = IntegrateArea(
+                    oldGeometry, packedSolidArea_, cell.StartMeasuredDepth, cell.EndMeasuredDepth) / cell.Length;
+                newCompactedBedSolidArea[index] = IntegrateArea(
+                    oldGeometry, compactedBedSolidArea_, cell.StartMeasuredDepth, cell.EndMeasuredDepth) / cell.Length;
             }
             if (newEnd < oldEnd)
             {
@@ -631,18 +956,32 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
                     newGeometry.Cells[last].Length;
                 newBedArea[last] += IntegrateArea(oldGeometry, oldBedSolidArea, newEnd, oldEnd) /
                     (options_.BedPackingFraction * newGeometry.Cells[last].Length);
+                newPackedSolidArea[last] += IntegrateArea(oldGeometry, packedSolidArea_, newEnd, oldEnd) /
+                    newGeometry.Cells[last].Length;
+                newCompactedBedSolidArea[last] += IntegrateArea(
+                    oldGeometry, compactedBedSolidArea_, newEnd, oldEnd) /
+                    newGeometry.Cells[last].Length;
             }
 
             geometry_ = newGeometry;
             suspendedArea_ = newSuspendedArea;
             bedArea_ = newBedArea;
+            packedSolidArea_ = newPackedSolidArea;
+            compactedBedSolidArea_ = newCompactedBedSolidArea;
             slipVelocity_ = new double[count];
+            baseSlipVelocity_ = new double[count];
             cuttingsVelocity_ = new double[count];
             larsenBlend_ = new double[count];
             larsenCriticalVelocity_ = new double[count];
             larsenEquilibriumBedArea_ = new double[count];
             jalukarCriticalVelocityMultiplier_ = Enumerable.Repeat(1.0, count).ToArray();
             bassalRemainingCuttingsMultiplier_ = Enumerable.Repeat(1.0, count).ToArray();
+            packPermeability_ = Enumerable.Repeat(double.PositiveInfinity, count).ToArray();
+            packPressureGradient_ = new double[count];
+            packOffState_ = new AnnularPackOffState[count];
+            bedObstructionPermeability_ = Enumerable.Repeat(double.PositiveInfinity, count).ToArray();
+            bedObstructionPressureGradient_ = new double[count];
+            bedObstructionState_ = new BedObstructionState[count];
             faceVelocityBuffer_ = new double[count + 1];
             fluxBuffer_ = new double[count + 1];
             updatedAreaBuffer_ = new double[count];
@@ -656,11 +995,15 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
             }
             double suspendedDifference = TotalSuspendedVolume() - oldSuspendedVolume;
             double bedDifference = TotalBedVolume() - oldBedVolume;
+            double packedDifference = TotalPackedVolume() - oldPackedVolume;
+            double compactedDifference = TotalCompactedBedVolume() - oldCompactedVolume;
             double tolerance = options_.RelativeSolidVolumeResidualTolerance *
-                System.Math.Max(oldSuspendedVolume + oldBedVolume, 1.0e-12);
-            if (System.Math.Abs(suspendedDifference) > tolerance || System.Math.Abs(bedDifference) > tolerance)
+                System.Math.Max(oldSuspendedVolume + oldBedVolume + oldPackedVolume + oldCompactedVolume, 1.0e-12);
+            if (System.Math.Abs(suspendedDifference) > tolerance || System.Math.Abs(bedDifference) > tolerance ||
+                System.Math.Abs(packedDifference) > tolerance || System.Math.Abs(compactedDifference) > tolerance)
             {
-                validation.AddError("CUTTINGS_DOMAIN_CONSERVATION", $"Transport remap changed suspended volume by {suspendedDifference:R} m3 and bed volume by {bedDifference:R} m3.");
+                validation.AddError("CUTTINGS_DOMAIN_CONSERVATION",
+                    $"Transport remap changed suspended volume by {suspendedDifference:R} m3, bed volume by {bedDifference:R} m3, packed volume by {packedDifference:R} m3, and compacted-bed volume by {compactedDifference:R} m3.");
                 Restore(checkpoint);
             }
             return new CuttingsDomainRemapResult(CreateSnapshot(), validation);
@@ -714,9 +1057,13 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
             double sourceRate = options_.GenerationFactor * inputs.DrilledRockVolumeRate;
             for (int step = 0; step < substeps; step++)
             {
+                ApplyPackOffSlipFeedback();
                 CalculateFaceVelocity(hydraulics, faceVelocityBuffer_);
-                AdvanceSubstep(substep, faceVelocityBuffer_, sourceRate);
+                AdvanceSubstep(substep, faceVelocityBuffer_, sourceRate,
+                    inputs.DistributedSolidVolumeRate);
+                ApplyPackOffExchange(substep, hydraulics, inputs);
                 ApplyLarsenExchange(substep);
+                ApplyBedObstructionExchange(substep, hydraulics, inputs);
                 if (!StatesAreValid())
                 {
                     validation.AddError("CUTTINGS_CONCENTRATION_RANGE", "Suspended cuttings exceeded the available open annular volume.");
@@ -724,6 +1071,8 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
                     return new CuttingsTransportStepResult(CreateSnapshot(), validation, step);
                 }
             }
+            UpdatePackOffDiagnostics(hydraulics);
+            UpdateBedObstructionDiagnostics(hydraulics);
 
             double residual = SolidVolumeResidual();
             double scale = System.Math.Max(initialSolidVolume_ + cumulativeGeneratedVolume_, 1.0e-12);
@@ -852,6 +1201,26 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
             {
                 result.AddError("CUTTINGS_PIPE_ROTATION", "Optional pipe angular velocity must match the transport grid and contain finite values in rad/s.");
             }
+            if (inputs.PipeAxialVelocity != null &&
+                (inputs.PipeAxialVelocity.Count != count ||
+                    inputs.PipeAxialVelocity.Any(value => !ValidationNumbers.IsFinite(value))))
+            {
+                result.AddError("CUTTINGS_PIPE_AXIAL_VELOCITY",
+                    "Optional pipe axial velocity must match the transport grid and contain finite values in m/s.");
+            }
+            if (inputs.BitMeasuredDepth.HasValue &&
+                (!ValidationNumbers.IsFinite(inputs.BitMeasuredDepth.Value) || inputs.BitMeasuredDepth.Value <= 0.0))
+            {
+                result.AddError("CUTTINGS_BIT_DEPTH", "Optional bit measured depth must be finite and positive in m.");
+            }
+            if (inputs.DistributedSolidVolumeRate != null &&
+                (inputs.DistributedSolidVolumeRate.Count != count ||
+                 inputs.DistributedSolidVolumeRate.Any(value =>
+                     !ValidationNumbers.IsFinite(value) || value < 0.0)))
+            {
+                result.AddError("CUTTINGS_DISTRIBUTED_SOURCE",
+                    "Optional distributed solid-volume generation must match the transport grid and contain finite nonnegative values in m3/s.");
+            }
             if (hydraulics.AnnularCellPressure.Count != count || hydraulics.AnnularCellDensity.Count != count ||
                 hydraulics.AnnularFaceFlow.Count != count + 1 || hydraulics.OpenAnnularArea.Count != count)
             {
@@ -884,9 +1253,31 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
                 {
                     return false;
                 }
-                slipVelocity_[index] = result.SlipVelocity;
+                baseSlipVelocity_[index] = result.SlipVelocity;
             }
+            ApplyPackOffSlipFeedback();
             return true;
+        }
+
+        private void ApplyPackOffSlipFeedback()
+        {
+            AnnularPackOffSpecification? packOff = options_.PackOff;
+            for (int index = 0; index < slipVelocity_.Length; index++)
+            {
+                if (packOff == null)
+                {
+                    slipVelocity_[index] = baseSlipVelocity_[index];
+                    continue;
+                }
+                double concentration = suspendedArea_[index] / System.Math.Max(OpenArea(index), 1.0e-12);
+                double unstable = System.Math.Clamp(
+                    (concentration - packOff.OnsetSuspendedVolumeFraction) /
+                    (packOff.JammedSuspendedVolumeFraction - packOff.OnsetSuspendedVolumeFraction), 0.0, 1.0);
+                double packed = PackedAreaFraction(index) / packOff.MaximumPackedAreaFraction;
+                double multiplier = 1.0 + PackOffInclinationWeight(index) * packOff.SlipAmplification *
+                    unstable * (1.0 + packOff.PackedSlipFeedback * packed);
+                slipVelocity_[index] = baseSlipVelocity_[index] * multiplier;
+            }
         }
 
         private void UpdateReportedCuttingsVelocities(HydraulicTransientSnapshot hydraulics)
@@ -980,7 +1371,12 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
             double stable = double.PositiveInfinity;
             for (int index = 0; index < geometry_.Cells.Count; index++)
             {
-                double minimumArea = (1.0 - options_.MaximumBedAreaFraction) *
+                double maximumExcludedFraction = System.Math.Max(
+                    options_.MaximumBedAreaFraction,
+                    System.Math.Max(
+                        options_.PackOff?.MaximumPackedAreaFraction ?? 0.0,
+                        options_.BedObstruction?.MaximumObstructionAreaFraction ?? 0.0));
+                double minimumArea = (1.0 - maximumExcludedFraction) *
                     geometry_.Cells[index].GeometricAnnularArea;
                 double flow = System.Math.Max(
                     System.Math.Abs(hydraulics.AnnularFaceFlow[index]),
@@ -994,7 +1390,11 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
             return stable;
         }
 
-        private void AdvanceSubstep(double timeStep, double[] faceVelocity, double sourceRate)
+        private void AdvanceSubstep(
+            double timeStep,
+            double[] faceVelocity,
+            double sourceRate,
+            IReadOnlyList<double>? distributedSolidVolumeRate)
         {
             int count = geometry_.Cells.Count;
             double[] flux = fluxBuffer_;
@@ -1011,11 +1411,17 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
             {
                 updated[index] = suspendedArea_[index] - timeStep *
                     (flux[index + 1] - flux[index]) / geometry_.Cells[index].Length;
+                if (distributedSolidVolumeRate != null)
+                {
+                    updated[index] += timeStep * distributedSolidVolumeRate[index] /
+                        geometry_.Cells[index].Length;
+                }
             }
             updated[^1] += timeStep * sourceRate / geometry_.Cells[^1].Length;
             updatedAreaBuffer_ = suspendedArea_;
             suspendedArea_ = updated;
-            cumulativeGeneratedVolume_ += timeStep * sourceRate;
+            cumulativeGeneratedVolume_ += timeStep * (sourceRate +
+                (distributedSolidVolumeRate?.Sum() ?? 0.0));
             cumulativeOutletVolume_ += timeStep * System.Math.Max(0.0, -flux[0]);
             time_ += timeStep;
         }
@@ -1038,8 +1444,12 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
                 {
                     double requested = blend * timeStep *
                         (suspendedArea_[index] - suspendedCapacity) / options_.DepositionRelaxationTime;
-                    double maximumBedSolidArea = options_.MaximumBedAreaFraction *
-                        geometry_.Cells[index].GeometricAnnularArea * options_.BedPackingFraction;
+                    double maximumBedBulkArea = System.Math.Min(
+                        options_.MaximumBedAreaFraction * geometry_.Cells[index].GeometricAnnularArea,
+                        System.Math.Max(0.0,
+                            geometry_.Cells[index].GeometricAnnularArea - PackedBulkArea(index) -
+                            CompactedBedBulkArea(index)));
+                    double maximumBedSolidArea = maximumBedBulkArea * options_.BedPackingFraction;
                     exchange = System.Math.Min(requested,
                         System.Math.Min(suspendedArea_[index],
                             System.Math.Max(0.0, maximumBedSolidArea - bedSolidArea)));
@@ -1055,21 +1465,361 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
             }
         }
 
+        private void ApplyPackOffExchange(
+            double timeStep,
+            HydraulicTransientSnapshot hydraulics,
+            CuttingsTransportInputs inputs)
+        {
+            AnnularPackOffSpecification? packOff = options_.PackOff;
+            if (packOff == null)
+            {
+                return;
+            }
+            for (int index = 0; index < suspendedArea_.Length; index++)
+            {
+                double inclinationWeight = PackOffInclinationWeight(index);
+                if (inclinationWeight <= 0.0 && packedSolidArea_[index] <= 0.0)
+                {
+                    packOffState_[index] = AnnularPackOffState.Free;
+                    continue;
+                }
+                double concentration = suspendedArea_[index] / System.Math.Max(OpenArea(index), 1.0e-12);
+                double unstable = System.Math.Clamp(
+                    (concentration - packOff.OnsetSuspendedVolumeFraction) /
+                    (packOff.JammedSuspendedVolumeFraction - packOff.OnsetSuspendedVolumeFraction), 0.0, 1.0);
+                double maximumPacked = MaximumPackedSolidArea(index);
+                double packedRatio = maximumPacked > 0.0
+                    ? System.Math.Clamp(packedSolidArea_[index] / maximumPacked, 0.0, 1.0)
+                    : 0.0;
+                double requestedPacking = inclinationWeight * timeStep / packOff.PackingTime * unstable *
+                    (1.0 + packOff.PackedSlipFeedback * packedRatio) * suspendedArea_[index];
+                double packed = System.Math.Min(requestedPacking,
+                    System.Math.Min(suspendedArea_[index], System.Math.Max(0.0, maximumPacked - packedSolidArea_[index])));
+
+                double drivingGradient = HydraulicDrivingPressureGradient(hydraulics, index);
+                double strength = packOff.BaseMobilizationPressureGradient *
+                    (1.0 + packOff.PackedStrengthGrowth * packedRatio * packedRatio);
+                if (concentration < packOff.ReleaseSuspendedVolumeFraction)
+                {
+                    strength *= 0.5;
+                }
+                double hydraulicClearingDrive = packOff.HydraulicClearingMultiplier *
+                    System.Math.Max(0.0, drivingGradient / strength - 1.0);
+                double axialVelocity = inputs.PipeAxialVelocity?[index] ?? 0.0;
+                double normalizedReciprocationSpeed = System.Math.Max(
+                    0.0,
+                    (System.Math.Abs(axialVelocity) - packOff.MinimumReciprocationSpeed) /
+                    (packOff.ReferenceReciprocationSpeed - packOff.MinimumReciprocationSpeed));
+                double reciprocationClearingDrive = packOff.ReciprocationClearingMultiplier *
+                    normalizedReciprocationSpeed;
+                double clearingDrive = hydraulicClearingDrive + reciprocationClearingDrive;
+                double cleared = System.Math.Min(
+                    timeStep / packOff.ClearingTime * clearingDrive * packedSolidArea_[index],
+                    packedSolidArea_[index] + packed);
+
+                suspendedArea_[index] += cleared - packed;
+                packedSolidArea_[index] += packed - cleared;
+                if (packedSolidArea_[index] <= 1.0e-14)
+                {
+                    packedSolidArea_[index] = 0.0;
+                    packOffState_[index] = unstable > 0.0
+                        ? AnnularPackOffState.Unstable
+                        : AnnularPackOffState.Free;
+                }
+                else if (cleared > packed)
+                {
+                    packOffState_[index] = AnnularPackOffState.Clearing;
+                }
+                else if (packedRatio >= 0.95 || concentration >= packOff.JammedSuspendedVolumeFraction)
+                {
+                    packOffState_[index] = AnnularPackOffState.Jammed;
+                }
+                else
+                {
+                    packOffState_[index] = AnnularPackOffState.Unstable;
+                }
+            }
+        }
+
+        private void UpdatePackOffDiagnostics(HydraulicTransientSnapshot hydraulics)
+        {
+            AnnularPackOffSpecification? packOff = options_.PackOff;
+            for (int index = 0; index < packedSolidArea_.Length; index++)
+            {
+                if (packOff == null || packedSolidArea_[index] <= 0.0)
+                {
+                    packPermeability_[index] = double.PositiveInfinity;
+                    packPressureGradient_[index] = 0.0;
+                    continue;
+                }
+                double flow = 0.5 * (hydraulics.AnnularFaceFlow[index] + hydraulics.AnnularFaceFlow[index + 1]);
+                double velocity = flow / System.Math.Max(OpenArea(index), 1.0e-12);
+                PowerLawProperties rheology = specification_.Rheology.Evaluate(
+                    hydraulics.AnnularCellPressure[index],
+                    hydraulics.AnnularCellTemperature?[index] ?? geometry_.Cells[index].AnnularTemperature,
+                    System.Math.Max(System.Math.Abs(velocity) / options_.RepresentativeDiameter,
+                        specification_.Rheology.MinimumShearRate));
+                double shearRate = System.Math.Max(
+                    System.Math.Abs(velocity) / options_.RepresentativeDiameter,
+                    specification_.Rheology.MinimumShearRate);
+                double effectiveViscosity = rheology.ConsistencyIndex *
+                    System.Math.Pow(shearRate, rheology.FlowIndex - 1.0) +
+                    rheology.YieldStress / shearRate;
+                AnnularPackOffHydraulicResult result = AnnularPackOffHydraulics.Evaluate(
+                    packOff,
+                    PackedAreaFraction(index),
+                    geometry_.Cells[index].Inclination,
+                    hydraulics.AnnularCellDensity[index],
+                    effectiveViscosity,
+                    velocity);
+                packPermeability_[index] = result.Permeability;
+                packPressureGradient_[index] = result.PressureGradient;
+            }
+        }
+
+        private void ApplyBedObstructionExchange(
+            double timeStep,
+            HydraulicTransientSnapshot hydraulics,
+            CuttingsTransportInputs inputs)
+        {
+            HighInclinationBedObstructionSpecification? obstruction = options_.BedObstruction;
+            if (obstruction == null)
+            {
+                return;
+            }
+
+            int count = geometry_.Cells.Count;
+            double[] looseSolidDelta = new double[count];
+            double[] compactedSolidDelta = new double[count];
+            for (int index = 0; index < count; index++)
+            {
+                double inclinationWeight = BedObstructionInclinationWeight(index);
+                double totalBedFraction = TotalBedBulkArea(index) /
+                    geometry_.Cells[index].GeometricAnnularArea;
+                double unstable = System.Math.Clamp(
+                    (totalBedFraction - obstruction.ActivationBedAreaFraction) /
+                    (obstruction.BridgingBedAreaFraction - obstruction.ActivationBedAreaFraction), 0.0, 1.0);
+                double looseSolidArea = bedArea_[index] * options_.BedPackingFraction;
+                double compactedRatio = MaximumCompactedBedSolidArea(index) > 0.0
+                    ? System.Math.Clamp(compactedBedSolidArea_[index] /
+                        MaximumCompactedBedSolidArea(index), 0.0, 1.0)
+                    : 0.0;
+
+                double compacted = System.Math.Min(
+                    inclinationWeight * timeStep / obstruction.CompactionTime * unstable *
+                    (1.0 + obstruction.CompactedStrengthGrowth * compactedRatio) * looseSolidArea,
+                    System.Math.Min(looseSolidArea,
+                        System.Math.Max(0.0,
+                            MaximumCompactedBedSolidArea(index) - compactedBedSolidArea_[index] -
+                            System.Math.Max(0.0, compactedSolidDelta[index]))));
+                looseSolidDelta[index] -= compacted;
+                compactedSolidDelta[index] += compacted;
+
+                if (inputs.PipeAxialVelocity != null && inputs.BitMeasuredDepth.HasValue &&
+                    geometry_.Cells[index].CenterMeasuredDepth >=
+                        inputs.BitMeasuredDepth.Value - obstruction.EffectiveBhaInteractionLength &&
+                    geometry_.Cells[index].CenterMeasuredDepth <= inputs.BitMeasuredDepth.Value)
+                {
+                    double axialVelocity = inputs.PipeAxialVelocity[index];
+                    int target = axialVelocity > 0.0 ? index + 1 : axialVelocity < 0.0 ? index - 1 : index;
+                    if (target >= 0 && target < count && target != index)
+                    {
+                        double sweptFraction = System.Math.Clamp(
+                            inclinationWeight * obstruction.BulldozerEfficiency *
+                            System.Math.Abs(axialVelocity) * timeStep /
+                            geometry_.Cells[index].Length, 0.0, 1.0);
+                        double available = System.Math.Max(0.0, looseSolidArea + looseSolidDelta[index]);
+                        double targetCapacity = System.Math.Max(0.0,
+                            MaximumCompactedBedSolidArea(target) - compactedBedSolidArea_[target] -
+                            compactedSolidDelta[target]);
+                        double maximumSourceAreaForTarget = targetCapacity *
+                            geometry_.Cells[target].Length / geometry_.Cells[index].Length;
+                        double swept = System.Math.Min(sweptFraction * available, maximumSourceAreaForTarget);
+                        looseSolidDelta[index] -= swept;
+                        compactedSolidDelta[target] += swept * geometry_.Cells[index].Length /
+                            geometry_.Cells[target].Length;
+                        if (swept > 0.0)
+                        {
+                            bedObstructionState_[target] = BedObstructionState.Bulldozing;
+                        }
+                    }
+                }
+
+                double drivingGradient = HydraulicDrivingPressureGradient(hydraulics, index);
+                double strength = obstruction.BaseMobilizationPressureGradient *
+                    (1.0 + obstruction.CompactedStrengthGrowth * compactedRatio * compactedRatio);
+                if (totalBedFraction < obstruction.ReleaseBedAreaFraction)
+                {
+                    strength *= 0.5;
+                }
+                double clearingDrive = System.Math.Max(0.0, drivingGradient / strength - 1.0);
+                double pressureCleared = System.Math.Min(
+                    timeStep / obstruction.ClearingTime * clearingDrive * compactedBedSolidArea_[index],
+                    compactedBedSolidArea_[index] + compactedSolidDelta[index]);
+
+                double angularVelocity = inputs.PipeAngularVelocity?[index] ?? 0.0;
+                double contactRadius = 0.5 * geometry_.Cells[index].DrillStringOutsideDiameter;
+                double cuttingTorque = obstruction.RotationalShearPressure *
+                    CompactedBedBulkArea(index) * contactRadius * inclinationWeight;
+                double rotationalWork = cuttingTorque * System.Math.Abs(angularVelocity) * timeStep;
+                double rotationCleared = System.Math.Min(
+                    rotationalWork / obstruction.RotationalBreakupEnergyDensity /
+                    geometry_.Cells[index].Length,
+                    System.Math.Max(0.0,
+                        compactedBedSolidArea_[index] + compactedSolidDelta[index] - pressureCleared));
+                double cleared = pressureCleared + rotationCleared;
+                compactedSolidDelta[index] -= cleared;
+                suspendedArea_[index] += cleared;
+
+                if (cleared > compacted)
+                {
+                    bedObstructionState_[index] = BedObstructionState.Clearing;
+                }
+                else if (totalBedFraction >= obstruction.BridgingBedAreaFraction)
+                {
+                    bedObstructionState_[index] = BedObstructionState.Bridged;
+                }
+                else if (totalBedFraction >= obstruction.ActivationBedAreaFraction &&
+                    compactedBedSolidArea_[index] > 0.0)
+                {
+                    bedObstructionState_[index] = BedObstructionState.PartiallyObstructed;
+                }
+                else if (unstable > 0.0)
+                {
+                    bedObstructionState_[index] = BedObstructionState.Unstable;
+                }
+                else if (bedObstructionState_[index] != BedObstructionState.Bulldozing)
+                {
+                    bedObstructionState_[index] = BedObstructionState.StableBed;
+                }
+            }
+
+            for (int index = 0; index < count; index++)
+            {
+                double looseSolidArea = bedArea_[index] * options_.BedPackingFraction + looseSolidDelta[index];
+                bedArea_[index] = System.Math.Max(0.0, looseSolidArea) / options_.BedPackingFraction;
+                compactedBedSolidArea_[index] = System.Math.Max(
+                    0.0, compactedBedSolidArea_[index] + compactedSolidDelta[index]);
+            }
+        }
+
+        private void UpdateBedObstructionDiagnostics(HydraulicTransientSnapshot hydraulics)
+        {
+            HighInclinationBedObstructionSpecification? obstruction = options_.BedObstruction;
+            for (int index = 0; index < geometry_.Cells.Count; index++)
+            {
+                double areaFraction = BedObstructionAreaFraction(index);
+                if (obstruction == null || areaFraction <= 0.0)
+                {
+                    bedObstructionPermeability_[index] = double.PositiveInfinity;
+                    bedObstructionPressureGradient_[index] = 0.0;
+                    continue;
+                }
+                double flow = 0.5 *
+                    (hydraulics.AnnularFaceFlow[index] + hydraulics.AnnularFaceFlow[index + 1]);
+                double velocity = flow / System.Math.Max(OpenArea(index), 1.0e-12);
+                double shearRate = System.Math.Max(
+                    System.Math.Abs(velocity) / options_.RepresentativeDiameter,
+                    specification_.Rheology.MinimumShearRate);
+                PowerLawProperties rheology = specification_.Rheology.Evaluate(
+                    hydraulics.AnnularCellPressure[index],
+                    hydraulics.AnnularCellTemperature?[index] ?? geometry_.Cells[index].AnnularTemperature,
+                    shearRate);
+                double effectiveViscosity = rheology.ConsistencyIndex *
+                    System.Math.Pow(shearRate, rheology.FlowIndex - 1.0) +
+                    rheology.YieldStress / shearRate;
+                BedObstructionHydraulicResult result = BedObstructionHydraulics.Evaluate(
+                    obstruction, areaFraction, geometry_.Cells[index].Inclination,
+                    hydraulics.AnnularCellDensity[index], effectiveViscosity, velocity);
+                bedObstructionPermeability_[index] = result.Permeability;
+                bedObstructionPressureGradient_[index] = result.PressureGradient;
+            }
+        }
+
+        public BedObstructionLoads EvaluateBedObstructionLoads(
+            double bitMeasuredDepth,
+            double bitAxialVelocity,
+            double bitAngularVelocity)
+        {
+            HighInclinationBedObstructionSpecification? obstruction = options_.BedObstruction;
+            if (obstruction == null)
+            {
+                return new BedObstructionLoads(0.0, 0.0);
+            }
+            double axialMagnitude = 0.0;
+            double torqueMagnitude = 0.0;
+            for (int index = 0; index < geometry_.Cells.Count; index++)
+            {
+                HydraulicCellGeometry cell = geometry_.Cells[index];
+                if (cell.CenterMeasuredDepth < bitMeasuredDepth - obstruction.EffectiveBhaInteractionLength ||
+                    cell.CenterMeasuredDepth > bitMeasuredDepth)
+                {
+                    continue;
+                }
+                double totalFraction = TotalBedBulkArea(index) / cell.GeometricAnnularArea;
+                double activation = System.Math.Clamp(
+                    (totalFraction - obstruction.ActivationBedAreaFraction) /
+                    (obstruction.BridgingBedAreaFraction - obstruction.ActivationBedAreaFraction), 0.0, 1.0) *
+                    BedObstructionInclinationWeight(index);
+                if (activation <= 0.0)
+                {
+                    continue;
+                }
+                double compactedRatio = System.Math.Clamp(
+                    BedObstructionAreaFraction(index) /
+                    obstruction.MaximumObstructionAreaFraction, 0.0, 1.0);
+                axialMagnitude += activation * (
+                    obstruction.AxialYieldPressure * TotalBedBulkArea(index) *
+                    (1.0 + obstruction.CompactedStrengthGrowth * compactedRatio * compactedRatio) +
+                    obstruction.AxialDamping * System.Math.Abs(bitAxialVelocity) *
+                    cell.Length / obstruction.EffectiveBhaInteractionLength);
+                torqueMagnitude += activation * obstruction.RotationalShearPressure *
+                    TotalBedBulkArea(index) * 0.5 * cell.DrillStringOutsideDiameter;
+            }
+            bedObstructionAxialForce_ = bitAxialVelocity == 0.0
+                ? 0.0 : -System.Math.Sign(bitAxialVelocity) * axialMagnitude;
+            bedObstructionTorque_ = bitAngularVelocity == 0.0
+                ? 0.0 : -System.Math.Sign(bitAngularVelocity) * torqueMagnitude;
+            return new BedObstructionLoads(bedObstructionAxialForce_, bedObstructionTorque_);
+        }
+
+        private double HydraulicDrivingPressureGradient(HydraulicTransientSnapshot hydraulics, int index)
+        {
+            int lower = System.Math.Max(0, index - 1);
+            int upper = System.Math.Min(geometry_.Cells.Count - 1, index + 1);
+            double distance = geometry_.Cells[upper].CenterMeasuredDepth - geometry_.Cells[lower].CenterMeasuredDepth;
+            double pressureGradient = distance > 0.0
+                ? (hydraulics.AnnularCellPressure[upper] - hydraulics.AnnularCellPressure[lower]) / distance
+                : 0.0;
+            double density = hydraulics.AnnularMixtureDensity?[index] ?? hydraulics.AnnularCellDensity[index];
+            double hydrostatic = density * specification_.Hydraulics.Gravity *
+                System.Math.Cos(geometry_.Cells[index].Inclination);
+            return System.Math.Abs(pressureGradient - hydrostatic);
+        }
+
         private bool StatesAreValid()
         {
             for (int index = 0; index < suspendedArea_.Length; index++)
             {
                 double openArea = OpenArea(index);
                 if (!ValidationNumbers.IsFinite(suspendedArea_[index]) || suspendedArea_[index] < -1.0e-14 ||
+                    !ValidationNumbers.IsFinite(openArea) || openArea <= 0.0 ||
                     suspendedArea_[index] > openArea * (1.0 + 1.0e-12) ||
                     !ValidationNumbers.IsFinite(bedArea_[index]) || bedArea_[index] < -1.0e-14 ||
                     bedArea_[index] > options_.MaximumBedAreaFraction *
-                        geometry_.Cells[index].GeometricAnnularArea * (1.0 + 1.0e-12))
+                        geometry_.Cells[index].GeometricAnnularArea * (1.0 + 1.0e-12) ||
+                    !ValidationNumbers.IsFinite(packedSolidArea_[index]) || packedSolidArea_[index] < -1.0e-14 ||
+                    packedSolidArea_[index] > MaximumPackedSolidArea(index) * (1.0 + 1.0e-12) ||
+                    !ValidationNumbers.IsFinite(compactedBedSolidArea_[index]) ||
+                    compactedBedSolidArea_[index] < -1.0e-14 ||
+                    compactedBedSolidArea_[index] > MaximumCompactedBedSolidArea(index) * (1.0 + 1.0e-12))
                 {
                     return false;
                 }
                 suspendedArea_[index] = System.Math.Max(0.0, suspendedArea_[index]);
                 bedArea_[index] = System.Math.Max(0.0, bedArea_[index]);
+                packedSolidArea_[index] = System.Math.Max(0.0, packedSolidArea_[index]);
+                compactedBedSolidArea_[index] = System.Math.Max(0.0, compactedBedSolidArea_[index]);
             }
             return true;
         }
@@ -1077,9 +1827,13 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
         private CuttingsTransportSnapshot CreateSnapshot()
         {
             double[] concentration = new double[suspendedArea_.Length];
+            double[] packedFraction = new double[suspendedArea_.Length];
+            double[] bedObstructionFraction = new double[suspendedArea_.Length];
             for (int index = 0; index < concentration.Length; index++)
             {
                 concentration[index] = suspendedArea_[index] / OpenArea(index);
+                packedFraction[index] = PackedAreaFraction(index);
+                bedObstructionFraction[index] = BedObstructionAreaFraction(index);
             }
             return new CuttingsTransportSnapshot(
                 time_,
@@ -1100,7 +1854,21 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
                 Array.AsReadOnly((double[])jalukarCriticalVelocityMultiplier_.Clone()),
                 Array.AsReadOnly((double[])bassalRemainingCuttingsMultiplier_.Clone()),
                 correlationRefreshCount_,
-                options_.TransportMode);
+                options_.TransportMode,
+                Array.AsReadOnly((double[])packedSolidArea_.Clone()),
+                Array.AsReadOnly(packedFraction),
+                Array.AsReadOnly((double[])packPermeability_.Clone()),
+                Array.AsReadOnly((double[])packPressureGradient_.Clone()),
+                Array.AsReadOnly((AnnularPackOffState[])packOffState_.Clone()),
+                TotalPackedVolume(),
+                Array.AsReadOnly((double[])compactedBedSolidArea_.Clone()),
+                Array.AsReadOnly(bedObstructionFraction),
+                Array.AsReadOnly((double[])bedObstructionPermeability_.Clone()),
+                Array.AsReadOnly((double[])bedObstructionPressureGradient_.Clone()),
+                Array.AsReadOnly((BedObstructionState[])bedObstructionState_.Clone()),
+                TotalCompactedBedVolume(),
+                bedObstructionAxialForce_,
+                bedObstructionTorque_);
         }
 
         private double TotalSuspendedVolume()
@@ -1123,10 +1891,109 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
             return total;
         }
 
-        private double SolidVolumeResidual() => TotalSuspendedVolume() + TotalBedVolume() -
+        private double TotalPackedVolume()
+        {
+            double total = 0.0;
+            for (int index = 0; index < packedSolidArea_.Length; index++)
+            {
+                total += packedSolidArea_[index] * geometry_.Cells[index].Length;
+            }
+            return total;
+        }
+
+        private double TotalCompactedBedVolume()
+        {
+            double total = 0.0;
+            for (int index = 0; index < compactedBedSolidArea_.Length; index++)
+            {
+                total += compactedBedSolidArea_[index] * geometry_.Cells[index].Length;
+            }
+            return total;
+        }
+
+        private double SolidVolumeResidual() => TotalSuspendedVolume() + TotalBedVolume() +
+            TotalPackedVolume() + TotalCompactedBedVolume() -
             initialSolidVolume_ - cumulativeGeneratedVolume_ + cumulativeOutletVolume_;
 
-        private double OpenArea(int index) => geometry_.Cells[index].GeometricAnnularArea - bedArea_[index];
+        private double OpenArea(int index) => geometry_.Cells[index].GeometricAnnularArea -
+            bedArea_[index] - PackedBulkArea(index) - CompactedBedBulkArea(index);
+
+        private double CompactedBedBulkArea(int index)
+        {
+            HighInclinationBedObstructionSpecification? obstruction = options_.BedObstruction;
+            return obstruction == null ? 0.0 :
+                compactedBedSolidArea_[index] / obstruction.CompactedPackingFraction;
+        }
+
+        private double TotalBedBulkArea(int index) => bedArea_[index] + CompactedBedBulkArea(index);
+
+        private double BedObstructionAreaFraction(int index) =>
+            CompactedBedBulkArea(index) / geometry_.Cells[index].GeometricAnnularArea;
+
+        private double MaximumCompactedBedSolidArea(int index)
+        {
+            HighInclinationBedObstructionSpecification? obstruction = options_.BedObstruction;
+            if (obstruction == null)
+            {
+                return 0.0;
+            }
+            double maximumCombinedBedArea = obstruction.MaximumObstructionAreaFraction *
+                geometry_.Cells[index].GeometricAnnularArea;
+            double availableBulkArea = System.Math.Max(0.0,
+                maximumCombinedBedArea - bedArea_[index] - PackedBulkArea(index));
+            return availableBulkArea * obstruction.CompactedPackingFraction;
+        }
+
+        private double BedObstructionInclinationWeight(int index)
+        {
+            HighInclinationBedObstructionSpecification? obstruction = options_.BedObstruction;
+            return obstruction == null ? 0.0 : System.Math.Clamp(
+                (geometry_.Cells[index].Inclination - obstruction.ZeroBedObstructionInclination) /
+                (obstruction.FullBedObstructionInclination - obstruction.ZeroBedObstructionInclination),
+                0.0, 1.0);
+        }
+
+        private double PackedBulkArea(int index)
+        {
+            AnnularPackOffSpecification? packOff = options_.PackOff;
+            return packOff == null ? 0.0 : packedSolidArea_[index] / packOff.PackedSolidFraction;
+        }
+
+        private double PackedAreaFraction(int index)
+        {
+            AnnularPackOffSpecification? packOff = options_.PackOff;
+            if (packOff == null)
+            {
+                return 0.0;
+            }
+            return PackedBulkArea(index) / geometry_.Cells[index].GeometricAnnularArea;
+        }
+
+        private double MaximumPackedSolidArea(int index)
+        {
+            AnnularPackOffSpecification? packOff = options_.PackOff;
+            if (packOff == null)
+            {
+                return 0.0;
+            }
+            double maximumBulkArea = System.Math.Min(
+                packOff.MaximumPackedAreaFraction * geometry_.Cells[index].GeometricAnnularArea,
+                System.Math.Max(0.0, geometry_.Cells[index].GeometricAnnularArea -
+                    bedArea_[index] - CompactedBedBulkArea(index)));
+            return maximumBulkArea * packOff.PackedSolidFraction;
+        }
+
+        private double PackOffInclinationWeight(int index)
+        {
+            AnnularPackOffSpecification? packOff = options_.PackOff;
+            if (packOff == null)
+            {
+                return 0.0;
+            }
+            return 1.0 - System.Math.Clamp(
+                (geometry_.Cells[index].Inclination - packOff.FullPackOffInclination) /
+                (packOff.ZeroPackOffInclination - packOff.FullPackOffInclination), 0.0, 1.0);
+        }
 
         private static double IntegrateArea(
             HydraulicGeometry geometry,
@@ -1156,13 +2023,23 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
             geometry_,
             (double[])suspendedArea_.Clone(),
             (double[])bedArea_.Clone(),
+            (double[])packedSolidArea_.Clone(),
+            (double[])compactedBedSolidArea_.Clone(),
             (double[])slipVelocity_.Clone(),
+            (double[])baseSlipVelocity_.Clone(),
             (double[])cuttingsVelocity_.Clone(),
             (double[])larsenBlend_.Clone(),
             (double[])larsenCriticalVelocity_.Clone(),
             (double[])larsenEquilibriumBedArea_.Clone(),
             (double[])jalukarCriticalVelocityMultiplier_.Clone(),
             (double[])bassalRemainingCuttingsMultiplier_.Clone(),
+            (double[])packPermeability_.Clone(),
+            (double[])packPressureGradient_.Clone(),
+            (AnnularPackOffState[])packOffState_.Clone(),
+            (double[])bedObstructionPermeability_.Clone(),
+            (double[])bedObstructionPressureGradient_.Clone(),
+            (BedObstructionState[])bedObstructionState_.Clone(),
+            bedObstructionAxialForce_, bedObstructionTorque_,
             time_, initialSolidVolume_, cumulativeGeneratedVolume_, cumulativeOutletVolume_, correlationAge_,
             correlationsInitialized_, correlationRefreshCount_);
 
@@ -1171,13 +2048,24 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
             geometry_ = checkpoint.Geometry;
             suspendedArea_ = checkpoint.SuspendedArea;
             bedArea_ = checkpoint.BedArea;
+            packedSolidArea_ = checkpoint.PackedSolidArea;
+            compactedBedSolidArea_ = checkpoint.CompactedBedSolidArea;
             slipVelocity_ = checkpoint.SlipVelocity;
+            baseSlipVelocity_ = checkpoint.BaseSlipVelocity;
             cuttingsVelocity_ = checkpoint.CuttingsVelocity;
             larsenBlend_ = checkpoint.LarsenBlend;
             larsenCriticalVelocity_ = checkpoint.LarsenCriticalVelocity;
             larsenEquilibriumBedArea_ = checkpoint.LarsenEquilibriumBedArea;
             jalukarCriticalVelocityMultiplier_ = checkpoint.JalukarCriticalVelocityMultiplier;
             bassalRemainingCuttingsMultiplier_ = checkpoint.BassalRemainingCuttingsMultiplier;
+            packPermeability_ = checkpoint.PackPermeability;
+            packPressureGradient_ = checkpoint.PackPressureGradient;
+            packOffState_ = checkpoint.PackOffState;
+            bedObstructionPermeability_ = checkpoint.BedObstructionPermeability;
+            bedObstructionPressureGradient_ = checkpoint.BedObstructionPressureGradient;
+            bedObstructionState_ = checkpoint.BedObstructionState;
+            bedObstructionAxialForce_ = checkpoint.BedObstructionAxialForce;
+            bedObstructionTorque_ = checkpoint.BedObstructionTorque;
             time_ = checkpoint.Time;
             initialSolidVolume_ = checkpoint.InitialSolidVolume;
             cumulativeGeneratedVolume_ = checkpoint.GeneratedVolume;
@@ -1207,13 +2095,24 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
             HydraulicGeometry Geometry,
             double[] SuspendedArea,
             double[] BedArea,
+            double[] PackedSolidArea,
+            double[] CompactedBedSolidArea,
             double[] SlipVelocity,
+            double[] BaseSlipVelocity,
             double[] CuttingsVelocity,
             double[] LarsenBlend,
             double[] LarsenCriticalVelocity,
             double[] LarsenEquilibriumBedArea,
             double[] JalukarCriticalVelocityMultiplier,
             double[] BassalRemainingCuttingsMultiplier,
+            double[] PackPermeability,
+            double[] PackPressureGradient,
+            AnnularPackOffState[] PackOffState,
+            double[] BedObstructionPermeability,
+            double[] BedObstructionPressureGradient,
+            BedObstructionState[] BedObstructionState,
+            double BedObstructionAxialForce,
+            double BedObstructionTorque,
             double Time,
             double InitialSolidVolume,
             double GeneratedVolume,

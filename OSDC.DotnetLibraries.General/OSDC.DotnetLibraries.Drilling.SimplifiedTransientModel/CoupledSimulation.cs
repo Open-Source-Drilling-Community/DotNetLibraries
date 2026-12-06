@@ -420,7 +420,10 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
         HydraulicTransientSnapshot Hydraulics,
         BitRockSnapshot? BitRock = null,
         CuttingsTransportSnapshot? Cuttings = null,
-        CalibrationIdentity? Calibration = null);
+        CalibrationIdentity? Calibration = null,
+        LedgeIncidentSnapshot? LedgeIncident = null,
+        BoreholeWashoutSnapshot? BoreholeWashout = null,
+        BoreholeCollapseSnapshot? BoreholeCollapse = null);
 
     public sealed record CoupledStepResult(
         CoupledSnapshot Snapshot,
@@ -466,6 +469,9 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
             object hydraulicState,
             object? bitState,
             object? cuttingsState,
+            object? ledgeIncidentState,
+            object? boreholeWashoutState,
+            object? boreholeCollapseState,
             double initialBottomAxialDisplacement,
             double time)
         {
@@ -481,6 +487,9 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
             HydraulicState = hydraulicState;
             BitState = bitState;
             CuttingsState = cuttingsState;
+            LedgeIncidentState = ledgeIncidentState;
+            BoreholeWashoutState = boreholeWashoutState;
+            BoreholeCollapseState = boreholeCollapseState;
             InitialBottomAxialDisplacement = initialBottomAxialDisplacement;
             Time = time;
         }
@@ -499,6 +508,9 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
         internal object HydraulicState { get; }
         internal object? BitState { get; }
         internal object? CuttingsState { get; }
+        internal object? LedgeIncidentState { get; }
+        internal object? BoreholeWashoutState { get; }
+        internal object? BoreholeCollapseState { get; }
         internal double InitialBottomAxialDisplacement { get; }
     }
 
@@ -517,6 +529,9 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
         private readonly BitRockInteractionModel? bitRock_;
         private readonly OnBottomCouplingOptions onBottomOptions_;
         private readonly CuttingsTransportSystem? cuttings_;
+        private readonly LedgeIncidentModel? ledgeIncident_;
+        private readonly BoreholeWashoutModel? boreholeWashout_;
+        private readonly BoreholeCollapseModel? boreholeCollapse_;
         private SimulationCalibration calibration_;
         private readonly object synchronizationGate_ = new();
         private double initialBottomAxialDisplacement_;
@@ -551,6 +566,27 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
             options_ = options ?? new CouplingOptions();
             onBottomOptions_ = onBottomOptions ?? new OnBottomCouplingOptions();
             bitRock_ = bitRock ?? CreateBitRockModel(specification);
+            if (specification.LedgeIncident != null)
+            {
+                ledgeIncident_ = new LedgeIncidentModel(
+                    specification.LedgeIncident,
+                    bitRock_?.GetSnapshot().BitDepth ?? specification.Initialization.BitDepth,
+                    mechanics.Time);
+            }
+            if (specification.BoreholeWashout != null)
+            {
+                boreholeWashout_ = new BoreholeWashoutModel(
+                    specification.BoreholeWashout,
+                    hydraulicGeometry,
+                    mechanics.Time);
+            }
+            if (specification.BoreholeCollapse != null)
+            {
+                boreholeCollapse_ = new BoreholeCollapseModel(
+                    specification.BoreholeCollapse,
+                    hydraulicGeometry,
+                    mechanics.Time);
+            }
             if (cuttings != null)
             {
                 if (specification.Cuttings?.TransportMode == CuttingsTransportMode.NoCuttings)
@@ -565,13 +601,31 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
                 specification.Cuttings.TransportMode != CuttingsTransportMode.NoCuttings)
             {
                 HydraulicTransientSnapshot hydraulicState = hydraulics.GetSnapshot();
+                double[] packedBulkArea = hydraulicGeometry.Cells.Select((cell, index) =>
+                    (hydraulicState.PackedCuttingsAreaFraction?[index] ?? 0.0) *
+                    cell.GeometricAnnularArea).ToArray();
+                double[] packedSolidArea = hydraulicGeometry.Cells.Select((cell, index) =>
+                    (hydraulicState.PackedCuttingsAreaFraction?[index] ?? 0.0) *
+                    (specification.Cuttings.PackOff?.PackedSolidFraction ?? 0.0) *
+                    cell.GeometricAnnularArea).ToArray();
+                double[] compactedBedBulkArea = hydraulicGeometry.Cells.Select((cell, index) =>
+                    (hydraulicState.BedObstructionAreaFraction?[index] ?? 0.0) *
+                    cell.GeometricAnnularArea).ToArray();
+                double[] compactedBedSolidArea = hydraulicGeometry.Cells.Select((cell, index) =>
+                    compactedBedBulkArea[index] *
+                    (specification.Cuttings.BedObstruction?.CompactedPackingFraction ?? 0.0)).ToArray();
                 double[] bedArea = hydraulicGeometry.Cells.Select((cell, index) =>
-                    cell.GeometricAnnularArea - hydraulicState.OpenAnnularArea[index]).ToArray();
+                    System.Math.Max(0.0, cell.GeometricAnnularArea -
+                        hydraulicState.OpenAnnularArea[index] - packedBulkArea[index] -
+                        compactedBedBulkArea[index])).ToArray();
                 cuttings_ = new CuttingsTransportSystem(
                     specification,
                     hydraulicGeometry,
                     hydraulicState,
-                    new CuttingsTransportInitialState(DepositedBedArea: bedArea));
+                    new CuttingsTransportInitialState(
+                        DepositedBedArea: bedArea,
+                        PackedSolidArea: packedSolidArea,
+                        CompactedBedSolidArea: compactedBedSolidArea));
             }
             ValidationResult validation = options_.Validate();
             validation.Merge(onBottomOptions_.Validate());
@@ -592,9 +646,16 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
             preparedGrid_ = grid.Grid!;
             if (System.Math.Abs(mechanics.Time - hydraulics.Time) > 1.0e-12 ||
                 (bitRock_ != null && System.Math.Abs(mechanics.Time - bitRock_.Time) > 1.0e-12) ||
-                (cuttings_ != null && System.Math.Abs(mechanics.Time - cuttings_.Time) > 1.0e-12))
+                (cuttings_ != null && System.Math.Abs(mechanics.Time - cuttings_.Time) > 1.0e-12) ||
+                (ledgeIncident_ != null &&
+                 System.Math.Abs(mechanics.Time - ledgeIncident_.GetSnapshot().Time) > 1.0e-12) ||
+                (boreholeWashout_ != null &&
+                 System.Math.Abs(mechanics.Time - boreholeWashout_.GetSnapshot().Time) > 1.0e-12) ||
+                (boreholeCollapse_ != null &&
+                 System.Math.Abs(mechanics.Time - boreholeCollapse_.GetSnapshot().Time) > 1.0e-12))
             {
-                throw new ArgumentException("Mechanical, hydraulic, bit-rock, and cuttings solver times must be synchronized.");
+                throw new ArgumentException(
+                    "Mechanical, hydraulic, bit-rock, cuttings, and ledge-incident solver times must be synchronized.");
             }
         }
 
@@ -608,7 +669,10 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
                     hydraulics_.GetSnapshot(),
                     bitRock_?.GetSnapshot(),
                     cuttings_?.GetSnapshot(),
-                    calibration_.Identity);
+                    calibration_.Identity,
+                    ledgeIncident_?.GetSnapshot(),
+                    boreholeWashout_?.GetSnapshot(),
+                    boreholeCollapse_?.GetSnapshot());
             }
         }
 
@@ -623,7 +687,9 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
                     specification_, calibration_, mechanics_.Mesh, hydraulicGeometry_, preparedGrid_,
                     options_, onBottomOptions_, hydraulics_.GetSnapshot(),
                     mechanics_.CaptureState(), hydraulics_.CaptureState(), bitRock_?.CaptureState(),
-                    cuttings_?.CaptureState(), initialBottomAxialDisplacement_, mechanics_.Time);
+                    cuttings_?.CaptureState(), ledgeIncident_?.CaptureState(), boreholeWashout_?.CaptureState(),
+                    boreholeCollapse_?.CaptureState(),
+                    initialBottomAxialDisplacement_, mechanics_.Time);
             }
         }
 
@@ -737,7 +803,10 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
                 hydraulicDynamicsMode == HydraulicDynamicsMode.Transient
                     ? source.MudPropertyVariation
                     : null,
-                projectedCalibration);
+                projectedCalibration,
+                source.LedgeIncident,
+                source.BoreholeWashout,
+                source.BoreholeCollapse);
             ValidationResult validation = SimulationValidator.Validate(projectedSpecification);
             validation.Merge(projectedCalibration.Validate(projectedSpecification));
             if (!validation.IsValid)
@@ -770,6 +839,18 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
             if (fork.cuttings_ != null && checkpoint.CuttingsState != null)
             {
                 fork.cuttings_.RestoreState(checkpoint.CuttingsState);
+            }
+            if (fork.ledgeIncident_ != null && checkpoint.LedgeIncidentState != null)
+            {
+                fork.ledgeIncident_.RestoreState(checkpoint.LedgeIncidentState);
+            }
+            if (fork.boreholeWashout_ != null && checkpoint.BoreholeWashoutState != null)
+            {
+                fork.boreholeWashout_.RestoreState(checkpoint.BoreholeWashoutState);
+            }
+            if (fork.boreholeCollapse_ != null && checkpoint.BoreholeCollapseState != null)
+            {
+                fork.boreholeCollapse_.RestoreState(checkpoint.BoreholeCollapseState);
             }
             fork.calibration_ = projectedCalibration;
             fork.preparedGrid_ = checkpoint.PreparedGrid;
@@ -853,7 +934,10 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
                         "The shadow factory returned a simulator that is not topology-compatible with the checkpoint.");
                 }
                 if ((bitRock_ == null) != (checkpoint.BitState == null) ||
-                    (cuttings_ == null) != (checkpoint.CuttingsState == null))
+                    (cuttings_ == null) != (checkpoint.CuttingsState == null) ||
+                    (ledgeIncident_ == null) != (checkpoint.LedgeIncidentState == null) ||
+                    (boreholeWashout_ == null) != (checkpoint.BoreholeWashoutState == null) ||
+                    (boreholeCollapse_ == null) != (checkpoint.BoreholeCollapseState == null))
                 {
                     validation.AddError("SHADOW_CHECKPOINT_SUBSYSTEMS",
                         "The shadow simulator and checkpoint must contain the same optional bit-rock and cuttings subsystems.");
@@ -881,6 +965,18 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
                 if (cuttings_ != null && checkpoint.CuttingsState != null)
                 {
                     cuttings_.RestoreState(checkpoint.CuttingsState);
+                }
+                if (ledgeIncident_ != null && checkpoint.LedgeIncidentState != null)
+                {
+                    ledgeIncident_.RestoreState(checkpoint.LedgeIncidentState);
+                }
+                if (boreholeWashout_ != null && checkpoint.BoreholeWashoutState != null)
+                {
+                    boreholeWashout_.RestoreState(checkpoint.BoreholeWashoutState);
+                }
+                if (boreholeCollapse_ != null && checkpoint.BoreholeCollapseState != null)
+                {
+                    boreholeCollapse_.RestoreState(checkpoint.BoreholeCollapseState);
                 }
                 specification_ = checkpoint.Specification;
                 calibration_ = checkpoint.Calibration;
@@ -1021,6 +1117,24 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
                 validation.AddError("COUPLING_STRING_LENGTH_CHANGE", "The string-length change must be finite in m.");
                 return validation;
             }
+            if (specification.LedgeIncident != specification_.LedgeIncident)
+            {
+                validation.AddError("COUPLING_LEDGE_RECONFIGURATION",
+                    "A mechanical string reconfiguration cannot add, remove, or change the active ledge incident.");
+                return validation;
+            }
+            if (specification.BoreholeWashout != specification_.BoreholeWashout)
+            {
+                validation.AddError("COUPLING_WASHOUT_RECONFIGURATION",
+                    "A mechanical string reconfiguration cannot add, remove, or change the active borehole washout model.");
+                return validation;
+            }
+            if (specification.BoreholeCollapse != specification_.BoreholeCollapse)
+            {
+                validation.AddError("COUPLING_COLLAPSE_RECONFIGURATION",
+                    "A mechanical string reconfiguration cannot add, remove, or change the active borehole collapse model.");
+                return validation;
+            }
             SimulationSpecification effectiveSpecification = calibration_.ApplyTo(specification);
             GridBuildResult grid = PreparedGridBuilder.Build(effectiveSpecification);
             validation.Merge(grid.Validation);
@@ -1061,6 +1175,9 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
             hydraulics_.RebaseTime();
             bitRock_?.RebaseTime();
             cuttings_?.RebaseTime();
+            ledgeIncident_?.RebaseTime();
+            boreholeWashout_?.RebaseTime();
+            boreholeCollapse_?.RebaseTime();
             return GetSnapshot();
         }
 
@@ -1107,6 +1224,9 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
             object hydraulicCheckpoint = hydraulics_.CaptureState();
             object? bitCheckpoint = bitRock_?.CaptureState();
             object? cuttingsCheckpoint = cuttings_?.CaptureState();
+            object? ledgeIncidentCheckpoint = ledgeIncident_?.CaptureState();
+            object? boreholeWashoutCheckpoint = boreholeWashout_?.CaptureState();
+            object? boreholeCollapseCheckpoint = boreholeCollapse_?.CaptureState();
             HydraulicGeometry geometryCheckpoint = hydraulicGeometry_;
             double bottomDisplacementCheckpoint = initialBottomAxialDisplacement_;
             PerformanceCounters performanceCheckpoint = CapturePerformanceCounters();
@@ -1122,7 +1242,7 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
             }
             PerformanceCounters predictorWork = CapturePerformanceCounters();
             RestoreInterval(mechanicalCheckpoint, hydraulicCheckpoint, bitCheckpoint,
-                geometryCheckpoint, cuttingsCheckpoint);
+                geometryCheckpoint, cuttingsCheckpoint, ledgeIncidentCheckpoint, boreholeWashoutCheckpoint, boreholeCollapseCheckpoint);
             initialBottomAxialDisplacement_ = bottomDisplacementCheckpoint;
             RestorePerformanceCounters(performanceCheckpoint);
 
@@ -1146,7 +1266,7 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
                 if (!accepted.IsSuccess)
                 {
                     RestoreInterval(mechanicalCheckpoint, hydraulicCheckpoint, bitCheckpoint,
-                        geometryCheckpoint, cuttingsCheckpoint);
+                        geometryCheckpoint, cuttingsCheckpoint, ledgeIncidentCheckpoint, boreholeWashoutCheckpoint, boreholeCollapseCheckpoint);
                     initialBottomAxialDisplacement_ = bottomDisplacementCheckpoint;
                     RestorePerformanceCounters(performanceCheckpoint);
                     return new CoupledStepResult(GetSnapshot(), validation, mechanicalSubsteps,
@@ -1169,6 +1289,9 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
             object hydraulicCheckpoint = hydraulics_.CaptureState();
             object? bitCheckpoint = bitRock_?.CaptureState();
             object? cuttingsCheckpoint = cuttings_?.CaptureState();
+            object? ledgeIncidentCheckpoint = ledgeIncident_?.CaptureState();
+            object? boreholeWashoutCheckpoint = boreholeWashout_?.CaptureState();
+            object? boreholeCollapseCheckpoint = boreholeCollapse_?.CaptureState();
             HydraulicGeometry geometryCheckpoint = hydraulicGeometry_;
             double bottomDisplacementCheckpoint = initialBottomAxialDisplacement_;
             PerformanceCounters performanceCheckpoint = CapturePerformanceCounters();
@@ -1186,7 +1309,7 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
             HydraulicLoadPrediction prediction = new(predictor.Snapshot.Hydraulics, hydraulicGeometry_);
             PerformanceCounters predictorWork = CapturePerformanceCounters();
             RestoreInterval(mechanicalCheckpoint, hydraulicCheckpoint, bitCheckpoint,
-                geometryCheckpoint, cuttingsCheckpoint);
+                geometryCheckpoint, cuttingsCheckpoint, ledgeIncidentCheckpoint, boreholeWashoutCheckpoint, boreholeCollapseCheckpoint);
             initialBottomAxialDisplacement_ = bottomDisplacementCheckpoint;
             RestorePerformanceCounters(performanceCheckpoint);
 
@@ -1289,6 +1412,9 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
             object hydraulicCheckpoint = hydraulics_.CaptureState();
             object? bitCheckpoint = bitRock_?.CaptureState();
             object? cuttingsCheckpoint = cuttings_?.CaptureState();
+            object? ledgeIncidentCheckpoint = ledgeIncident_?.CaptureState();
+            object? boreholeWashoutCheckpoint = boreholeWashout_?.CaptureState();
+            object? boreholeCollapseCheckpoint = boreholeCollapse_?.CaptureState();
             HydraulicGeometry geometryCheckpoint = hydraulicGeometry_;
             long totalStart = System.Diagnostics.Stopwatch.GetTimestamp();
             long mechanicalStart = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -1309,7 +1435,7 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
                     validation.Merge(disabledResult.Validation);
                     if (!disabledResult.IsSuccess)
                     {
-                        RestoreInterval(mechanicalCheckpoint, hydraulicCheckpoint, bitCheckpoint, geometryCheckpoint, cuttingsCheckpoint);
+                        RestoreInterval(mechanicalCheckpoint, hydraulicCheckpoint, bitCheckpoint, geometryCheckpoint, cuttingsCheckpoint, ledgeIncidentCheckpoint, boreholeWashoutCheckpoint, boreholeCollapseCheckpoint);
                         return new CoupledStepResult(GetSnapshot(), validation, step, 0, bitIterations);
                     }
                     continue;
@@ -1327,6 +1453,59 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
                     double correctorFraction = (step + 0.5) / mechanicalSubsteps;
                     loads = InterpolateLoads(loads, predictedLoads, correctorFraction);
                 }
+                IReadOnlyList<double> externalAxialForces = loads.ExternalAxialForces;
+                IReadOnlyList<double>? externalTorques = null;
+                if (ledgeIncident_ != null)
+                {
+                    double currentBitDepth = bitRock_?.GetSnapshot().BitDepth ??
+                        specification_.Initialization.BitDepth +
+                        currentMechanical.AxialDisplacement[^1] - bottomDisplacementDatum;
+                    LedgeIncidentLoads ledgeLoads = ledgeIncident_.Advance(
+                        mechanicalStep,
+                        currentBitDepth,
+                        currentMechanical.AxialVelocity[^1],
+                        currentMechanical.AngularVelocity[^1]);
+                    double[] axialLoads = loads.ExternalAxialForces.ToArray();
+                    double[] torqueLoads = new double[mechanics_.Mesh.NodeCount];
+                    axialLoads[^1] += ledgeLoads.AxialForce;
+                    torqueLoads[^1] += ledgeLoads.Torque;
+                    externalAxialForces = Array.AsReadOnly(axialLoads);
+                    externalTorques = Array.AsReadOnly(torqueLoads);
+                }
+                if (cuttings_ != null && specification_.Cuttings?.BedObstruction != null)
+                {
+                    double currentBitDepth = bitRock_?.GetSnapshot().BitDepth ??
+                        specification_.Initialization.BitDepth +
+                        currentMechanical.AxialDisplacement[^1] - bottomDisplacementDatum;
+                    BedObstructionLoads bedLoads = cuttings_.EvaluateBedObstructionLoads(
+                        currentBitDepth,
+                        currentMechanical.AxialVelocity[^1],
+                        currentMechanical.AngularVelocity[^1]);
+                    double[] axialLoads = externalAxialForces.ToArray();
+                    double[] torqueLoads = externalTorques?.ToArray() ??
+                        new double[mechanics_.Mesh.NodeCount];
+                    axialLoads[^1] += bedLoads.AxialForce;
+                    torqueLoads[^1] += bedLoads.Torque;
+                    externalAxialForces = Array.AsReadOnly(axialLoads);
+                    externalTorques = Array.AsReadOnly(torqueLoads);
+                }
+                if (boreholeCollapse_ != null)
+                {
+                    double currentBitDepth = bitRock_?.GetSnapshot().BitDepth ??
+                        specification_.Initialization.BitDepth +
+                        currentMechanical.AxialDisplacement[^1] - bottomDisplacementDatum;
+                    BoreholeCollapseLoads collapseLoads = boreholeCollapse_.EvaluateLoads(
+                        currentBitDepth,
+                        currentMechanical.AxialVelocity[^1],
+                        currentMechanical.AngularVelocity[^1]);
+                    double[] axialLoads = externalAxialForces.ToArray();
+                    double[] torqueLoads = externalTorques?.ToArray() ??
+                        new double[mechanics_.Mesh.NodeCount];
+                    axialLoads[^1] += collapseLoads.AxialForce;
+                    torqueLoads[^1] += collapseLoads.Torque;
+                    externalAxialForces = Array.AsReadOnly(axialLoads);
+                    externalTorques = Array.AsReadOnly(torqueLoads);
+                }
                 if (bitRock_ != null && bitRock_.GetSnapshot().IsOnBottom)
                 {
                     OnBottomStepResult bitResult = OnBottomCoupling.Advance(
@@ -1337,8 +1516,8 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
                             inputs.TopAxialVelocity,
                             inputs.TopAngularVelocity,
                             bitRock_.GetSnapshot().BitDepth,
-                            loads.ExternalAxialForces,
-                            null,
+                            externalAxialForces,
+                            externalTorques,
                             loads.ContactNormalForces,
                             axialConstraintNode,
                             inputs.AxialConstraintDisplacement),
@@ -1347,7 +1526,7 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
                     bitIterations += bitResult.Iterations;
                     if (!bitResult.IsSuccess)
                     {
-                        RestoreInterval(mechanicalCheckpoint, hydraulicCheckpoint, bitCheckpoint, geometryCheckpoint, cuttingsCheckpoint);
+                        RestoreInterval(mechanicalCheckpoint, hydraulicCheckpoint, bitCheckpoint, geometryCheckpoint, cuttingsCheckpoint, ledgeIncidentCheckpoint, boreholeWashoutCheckpoint, boreholeCollapseCheckpoint);
                         return new CoupledStepResult(GetSnapshot(), validation, step, 0, bitIterations);
                     }
                     if (!bitResult.BitRock.IsOnBottom)
@@ -1365,15 +1544,15 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
                         new MechanicalStepInputs(
                             inputs.TopAxialVelocity,
                             inputs.TopAngularVelocity,
-                            loads.ExternalAxialForces,
-                            null,
+                            externalAxialForces,
+                            externalTorques,
                             loads.ContactNormalForces,
                             AxialConstraintNode: axialConstraintNode,
                             AxialConstraintDisplacement: inputs.AxialConstraintDisplacement));
                     validation.Merge(result.Validation);
                     if (!result.IsSuccess)
                     {
-                        RestoreInterval(mechanicalCheckpoint, hydraulicCheckpoint, bitCheckpoint, geometryCheckpoint, cuttingsCheckpoint);
+                        RestoreInterval(mechanicalCheckpoint, hydraulicCheckpoint, bitCheckpoint, geometryCheckpoint, cuttingsCheckpoint, ledgeIncidentCheckpoint, boreholeWashoutCheckpoint, boreholeCollapseCheckpoint);
                         return new CoupledStepResult(GetSnapshot(), validation, step, 0, bitIterations);
                     }
                     if (bitRock_ != null)
@@ -1395,7 +1574,8 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
                         validation.Merge(freeBit.Validation);
                         if (!freeBit.IsSuccess)
                         {
-                            RestoreInterval(mechanicalCheckpoint, hydraulicCheckpoint, bitCheckpoint, geometryCheckpoint, cuttingsCheckpoint);
+                            RestoreInterval(mechanicalCheckpoint, hydraulicCheckpoint, bitCheckpoint, geometryCheckpoint,
+                                cuttingsCheckpoint, ledgeIncidentCheckpoint, boreholeWashoutCheckpoint, boreholeCollapseCheckpoint);
                             return new CoupledStepResult(GetSnapshot(), validation, step, 0, bitIterations);
                         }
                     }
@@ -1416,7 +1596,7 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
                     if (cuttings_ == null && inputs.DepositedBedArea != null && inputs.DepositedBedArea.Any(area => area > 0.0))
                     {
                         validation.AddError("COUPLING_BED_DOMAIN_GROWTH", "A requested nonzero deposited-bed field cannot be applied during hydraulic-domain growth.");
-                        RestoreInterval(mechanicalCheckpoint, hydraulicCheckpoint, bitCheckpoint, geometryCheckpoint, cuttingsCheckpoint);
+                        RestoreInterval(mechanicalCheckpoint, hydraulicCheckpoint, bitCheckpoint, geometryCheckpoint, cuttingsCheckpoint, ledgeIncidentCheckpoint, boreholeWashoutCheckpoint, boreholeCollapseCheckpoint);
                         return new CoupledStepResult(GetSnapshot(), validation, reportedMechanicalSubsteps, 0, bitIterations);
                     }
                     HydraulicGeometryBuildResult geometryResult = HydraulicGeometryBuilder.Build(
@@ -1424,32 +1604,164 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
                     validation.Merge(geometryResult.Validation);
                     if (!geometryResult.IsSuccess)
                     {
-                        RestoreInterval(mechanicalCheckpoint, hydraulicCheckpoint, bitCheckpoint, geometryCheckpoint, cuttingsCheckpoint);
+                        RestoreInterval(mechanicalCheckpoint, hydraulicCheckpoint, bitCheckpoint, geometryCheckpoint, cuttingsCheckpoint, ledgeIncidentCheckpoint, boreholeWashoutCheckpoint, boreholeCollapseCheckpoint);
                         return new CoupledStepResult(GetSnapshot(), validation, reportedMechanicalSubsteps, 0, bitIterations);
                     }
                     IReadOnlyList<double>? remappedBedArea = null;
+                    IReadOnlyList<double>? remappedPackedFraction = null;
+                    IReadOnlyList<double>? remappedBedObstructionFraction = null;
                     if (cuttings_ != null)
                     {
                         CuttingsDomainRemapResult cuttingsRemap = cuttings_.RemapDomain(geometryResult.Geometry!);
                         validation.Merge(cuttingsRemap.Validation);
                         if (!cuttingsRemap.IsSuccess)
                         {
-                            RestoreInterval(mechanicalCheckpoint, hydraulicCheckpoint, bitCheckpoint, geometryCheckpoint, cuttingsCheckpoint);
+                            RestoreInterval(mechanicalCheckpoint, hydraulicCheckpoint, bitCheckpoint, geometryCheckpoint,
+                                cuttingsCheckpoint, ledgeIncidentCheckpoint, boreholeWashoutCheckpoint, boreholeCollapseCheckpoint);
                             return new CoupledStepResult(GetSnapshot(), validation, reportedMechanicalSubsteps, 0, bitIterations);
                         }
-                        remappedBedArea = cuttingsRemap.Snapshot.DepositedBedArea;
+                        remappedPackedFraction = cuttingsRemap.Snapshot.PackedAreaFraction;
+                        remappedBedObstructionFraction = cuttingsRemap.Snapshot.BedObstructionAreaFraction;
+                        remappedBedArea = Array.AsReadOnly(cuttingsRemap.Snapshot.DepositedBedArea
+                            .Select((bed, index) => bed +
+                                (remappedPackedFraction?[index] ?? 0.0) *
+                                geometryResult.Geometry!.Cells[index].GeometricAnnularArea +
+                                (remappedBedObstructionFraction?[index] ?? 0.0) *
+                                geometryResult.Geometry!.Cells[index].GeometricAnnularArea)
+                            .ToArray());
                     }
                     HydraulicDomainRemapResult remap = hydraulics_.RemapDomain(
                         geometryResult.Geometry!,
                         remappedBedArea,
-                        cuttings_?.GetSnapshot().SuspendedVolumeFraction);
+                        cuttings_?.GetSnapshot().SuspendedVolumeFraction,
+                        remappedPackedFraction,
+                        remappedBedObstructionFraction);
                     validation.Merge(remap.Validation);
                     if (!remap.IsSuccess)
                     {
-                        RestoreInterval(mechanicalCheckpoint, hydraulicCheckpoint, bitCheckpoint, geometryCheckpoint, cuttingsCheckpoint);
+                        RestoreInterval(mechanicalCheckpoint, hydraulicCheckpoint, bitCheckpoint, geometryCheckpoint, cuttingsCheckpoint, ledgeIncidentCheckpoint, boreholeWashoutCheckpoint, boreholeCollapseCheckpoint);
                         return new CoupledStepResult(GetSnapshot(), validation, reportedMechanicalSubsteps, 0, bitIterations);
                     }
                     hydraulicGeometry_ = geometryResult.Geometry!;
+                }
+            }
+            IReadOnlyList<double>? washoutSolidVolumeRate = null;
+            if (boreholeWashout_ != null)
+            {
+                HydraulicTransientSnapshot hydraulicState = hydraulics_.GetSnapshot();
+                double currentBitDepth = bitRock_?.GetSnapshot().BitDepth ?? hydraulicGeometry_.ActiveLength;
+                double actualBitFlow = hydraulicState.InternalFaceFlow.Count > 0
+                    ? hydraulicState.InternalFaceFlow[^1]
+                    : 0.0;
+                BoreholeWashoutStepResult washoutResult = boreholeWashout_.Advance(
+                    timeStep,
+                    hydraulicGeometry_,
+                    hydraulicState,
+                    currentBitDepth,
+                    actualBitFlow);
+                validation.Merge(washoutResult.Validation);
+                if (!washoutResult.IsSuccess)
+                {
+                    RestoreInterval(mechanicalCheckpoint, hydraulicCheckpoint, bitCheckpoint,
+                        geometryCheckpoint, cuttingsCheckpoint, ledgeIncidentCheckpoint, boreholeWashoutCheckpoint, boreholeCollapseCheckpoint);
+                    return new CoupledStepResult(GetSnapshot(), validation, reportedMechanicalSubsteps, 0, bitIterations);
+                }
+                washoutSolidVolumeRate = washoutResult.DistributedSolidVolumeRate;
+                if (washoutResult.GeometryChanged)
+                {
+                    CuttingsDomainRemapResult cuttingsRemap = cuttings_!.RemapDomain(washoutResult.Geometry);
+                    validation.Merge(cuttingsRemap.Validation);
+                    if (!cuttingsRemap.IsSuccess)
+                    {
+                        RestoreInterval(mechanicalCheckpoint, hydraulicCheckpoint, bitCheckpoint,
+                            geometryCheckpoint, cuttingsCheckpoint, ledgeIncidentCheckpoint, boreholeWashoutCheckpoint, boreholeCollapseCheckpoint);
+                        return new CoupledStepResult(GetSnapshot(), validation, reportedMechanicalSubsteps, 0, bitIterations);
+                    }
+                    IReadOnlyList<double>? packedFraction = cuttingsRemap.Snapshot.PackedAreaFraction;
+                    IReadOnlyList<double>? bedObstructionFraction = cuttingsRemap.Snapshot.BedObstructionAreaFraction;
+                    double[] excludedBedArea = cuttingsRemap.Snapshot.DepositedBedArea
+                        .Select((bed, index) => bed +
+                            (packedFraction?[index] ?? 0.0) *
+                            washoutResult.Geometry.Cells[index].GeometricAnnularArea +
+                            (bedObstructionFraction?[index] ?? 0.0) *
+                            washoutResult.Geometry.Cells[index].GeometricAnnularArea)
+                        .ToArray();
+                    HydraulicDomainRemapResult hydraulicRemap = hydraulics_.RemapDomain(
+                        washoutResult.Geometry,
+                        excludedBedArea,
+                        cuttingsRemap.Snapshot.SuspendedVolumeFraction,
+                        packedFraction,
+                        bedObstructionFraction,
+                        preserveExistingFluidMass: true);
+                    validation.Merge(hydraulicRemap.Validation);
+                    if (!hydraulicRemap.IsSuccess)
+                    {
+                        RestoreInterval(mechanicalCheckpoint, hydraulicCheckpoint, bitCheckpoint,
+                            geometryCheckpoint, cuttingsCheckpoint, ledgeIncidentCheckpoint, boreholeWashoutCheckpoint, boreholeCollapseCheckpoint);
+                        return new CoupledStepResult(GetSnapshot(), validation, reportedMechanicalSubsteps, 0, bitIterations);
+                    }
+                    hydraulicGeometry_ = washoutResult.Geometry;
+                }
+            }
+            IReadOnlyList<double>? collapseObstructionArea = null;
+            IReadOnlyList<double>? collapseFineSolidVolumeRate = null;
+            if (boreholeCollapse_ != null)
+            {
+                HydraulicWallMotion collapseWallMotion = CouplingMapper.MapWallMotion(
+                    specification_, mechanics_.Mesh, mechanics_.GetSnapshot(), hydraulicGeometry_, hydraulics_.GetSnapshot());
+                BoreholeCollapseStepResult collapseResult = boreholeCollapse_.Advance(
+                    timeStep,
+                    hydraulicGeometry_,
+                    hydraulics_.GetSnapshot(),
+                    bitRock_?.GetSnapshot().BitDepth ?? hydraulicGeometry_.ActiveLength,
+                    collapseWallMotion.AxialVelocity,
+                    collapseWallMotion.AngularVelocity,
+                    inputs.FreezeCuttingsTransport);
+                validation.Merge(collapseResult.Validation);
+                if (!collapseResult.IsSuccess)
+                {
+                    RestoreInterval(mechanicalCheckpoint, hydraulicCheckpoint, bitCheckpoint,
+                        geometryCheckpoint, cuttingsCheckpoint, ledgeIncidentCheckpoint,
+                        boreholeWashoutCheckpoint, boreholeCollapseCheckpoint);
+                    return new CoupledStepResult(GetSnapshot(), validation, reportedMechanicalSubsteps, 0, bitIterations);
+                }
+                collapseObstructionArea = collapseResult.FragmentObstructionArea;
+                collapseFineSolidVolumeRate = collapseResult.FineSolidVolumeRate;
+                if (collapseResult.GeometryChanged)
+                {
+                    CuttingsDomainRemapResult cuttingsRemap = cuttings_!.RemapDomain(collapseResult.Geometry);
+                    validation.Merge(cuttingsRemap.Validation);
+                    if (!cuttingsRemap.IsSuccess)
+                    {
+                        RestoreInterval(mechanicalCheckpoint, hydraulicCheckpoint, bitCheckpoint,
+                            geometryCheckpoint, cuttingsCheckpoint, ledgeIncidentCheckpoint,
+                            boreholeWashoutCheckpoint, boreholeCollapseCheckpoint);
+                        return new CoupledStepResult(GetSnapshot(), validation, reportedMechanicalSubsteps, 0, bitIterations);
+                    }
+                    IReadOnlyList<double>? packedFraction = cuttingsRemap.Snapshot.PackedAreaFraction;
+                    IReadOnlyList<double>? bedObstructionFraction = cuttingsRemap.Snapshot.BedObstructionAreaFraction;
+                    double[] excludedBedArea = cuttingsRemap.Snapshot.DepositedBedArea
+                        .Select((bed, index) => bed + collapseResult.FragmentObstructionArea[index] +
+                            (packedFraction?[index] ?? 0.0) *
+                            collapseResult.Geometry.Cells[index].GeometricAnnularArea +
+                            (bedObstructionFraction?[index] ?? 0.0) *
+                            collapseResult.Geometry.Cells[index].GeometricAnnularArea)
+                        .ToArray();
+                    HydraulicDomainRemapResult hydraulicRemap = hydraulics_.RemapDomain(
+                        collapseResult.Geometry,
+                        excludedBedArea,
+                        cuttingsRemap.Snapshot.SuspendedVolumeFraction,
+                        packedFraction,
+                        bedObstructionFraction);
+                    validation.Merge(hydraulicRemap.Validation);
+                    if (!hydraulicRemap.IsSuccess)
+                    {
+                        RestoreInterval(mechanicalCheckpoint, hydraulicCheckpoint, bitCheckpoint,
+                            geometryCheckpoint, cuttingsCheckpoint, ledgeIncidentCheckpoint,
+                            boreholeWashoutCheckpoint, boreholeCollapseCheckpoint);
+                        return new CoupledStepResult(GetSnapshot(), validation, reportedMechanicalSubsteps, 0, bitIterations);
+                    }
+                    hydraulicGeometry_ = collapseResult.Geometry;
                 }
             }
             long geometryElapsed = System.Diagnostics.Stopwatch.GetTimestamp() - geometryStart;
@@ -1471,24 +1783,42 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
                 else
                 {
                     BitRockSnapshot? bitState = bitRock_?.GetSnapshot();
+                    double[]? distributedSolidVolumeRate = null;
+                    if (washoutSolidVolumeRate != null || collapseFineSolidVolumeRate != null)
+                    {
+                        distributedSolidVolumeRate = Enumerable.Range(0, hydraulicGeometry_.Cells.Count)
+                            .Select(index => (washoutSolidVolumeRate?[index] ?? 0.0) +
+                                (collapseFineSolidVolumeRate?[index] ?? 0.0))
+                            .ToArray();
+                    }
                     cuttingsResult = cuttings_.Advance(
                         timeStep,
                         hydraulics_.GetSnapshot(),
                         new CuttingsTransportInputs(
                             bitState?.GeneratedRockVolumeRate ?? 0.0,
                             bitState?.RateOfPenetration ?? 0.0,
-                            wallMotion.AngularVelocity));
+                            wallMotion.AngularVelocity,
+                            wallMotion.AxialVelocity,
+                            bitState?.BitDepth ?? hydraulicGeometry_.ActiveLength,
+                            distributedSolidVolumeRate));
                 }
                 validation.Merge(cuttingsResult.Validation);
                 if (!cuttingsResult.IsSuccess)
                 {
-                    RestoreInterval(mechanicalCheckpoint, hydraulicCheckpoint, bitCheckpoint, geometryCheckpoint, cuttingsCheckpoint);
+                    RestoreInterval(mechanicalCheckpoint, hydraulicCheckpoint, bitCheckpoint, geometryCheckpoint,
+                        cuttingsCheckpoint, ledgeIncidentCheckpoint, boreholeWashoutCheckpoint, boreholeCollapseCheckpoint);
                     return new CoupledStepResult(
                         GetSnapshot(), validation, reportedMechanicalSubsteps, 0, bitIterations, cuttingsResult.Substeps);
                 }
                 cuttingsSubsteps = cuttingsResult.Substeps;
                 cuttingsSnapshot = cuttingsResult.Snapshot;
-                depositedBed = cuttingsSnapshot.DepositedBedArea;
+                depositedBed = Array.AsReadOnly(cuttingsSnapshot.DepositedBedArea
+                    .Select((bed, index) => bed + (collapseObstructionArea?[index] ?? 0.0) +
+                        (cuttingsSnapshot.PackedAreaFraction?[index] ?? 0.0) *
+                        hydraulicGeometry_.Cells[index].GeometricAnnularArea +
+                        (cuttingsSnapshot.BedObstructionAreaFraction?[index] ?? 0.0) *
+                        hydraulicGeometry_.Cells[index].GeometricAnnularArea)
+                    .ToArray());
             }
             long cuttingsElapsed = System.Diagnostics.Stopwatch.GetTimestamp() - cuttingsStart;
 
@@ -1515,11 +1845,14 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
                     inputs.PassiveInletSupplyPressure,
                     inletMudCorrection,
                     inputs.InletFluidTemperature,
-                    inputs.InternalFillConfirmation));
+                    inputs.InternalFillConfirmation,
+                    cuttingsSnapshot?.PackedAreaFraction,
+                    cuttingsSnapshot?.BedObstructionAreaFraction));
             if (!hydraulicResult.IsSuccess)
             {
                 validation.Merge(hydraulicResult.Validation);
-                RestoreInterval(mechanicalCheckpoint, hydraulicCheckpoint, bitCheckpoint, geometryCheckpoint, cuttingsCheckpoint);
+                RestoreInterval(mechanicalCheckpoint, hydraulicCheckpoint, bitCheckpoint, geometryCheckpoint,
+                    cuttingsCheckpoint, ledgeIncidentCheckpoint, boreholeWashoutCheckpoint, boreholeCollapseCheckpoint);
                 return new CoupledStepResult(
                     GetSnapshot(), validation, reportedMechanicalSubsteps, hydraulicResult.Substeps, bitIterations, cuttingsSubsteps);
             }
@@ -1548,7 +1881,10 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
             object hydraulicCheckpoint,
             object? bitCheckpoint,
             HydraulicGeometry geometryCheckpoint,
-            object? cuttingsCheckpoint)
+            object? cuttingsCheckpoint,
+            object? ledgeIncidentCheckpoint,
+            object? boreholeWashoutCheckpoint,
+            object? boreholeCollapseCheckpoint)
         {
             mechanics_.RestoreState(mechanicalCheckpoint);
             hydraulics_.RestoreState(hydraulicCheckpoint);
@@ -1559,6 +1895,18 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
             if (cuttings_ != null && cuttingsCheckpoint != null)
             {
                 cuttings_.RestoreState(cuttingsCheckpoint);
+            }
+            if (ledgeIncident_ != null && ledgeIncidentCheckpoint != null)
+            {
+                ledgeIncident_.RestoreState(ledgeIncidentCheckpoint);
+            }
+            if (boreholeWashout_ != null && boreholeWashoutCheckpoint != null)
+            {
+                boreholeWashout_.RestoreState(boreholeWashoutCheckpoint);
+            }
+            if (boreholeCollapse_ != null && boreholeCollapseCheckpoint != null)
+            {
+                boreholeCollapse_.RestoreState(boreholeCollapseCheckpoint);
             }
             hydraulicGeometry_ = geometryCheckpoint;
         }
