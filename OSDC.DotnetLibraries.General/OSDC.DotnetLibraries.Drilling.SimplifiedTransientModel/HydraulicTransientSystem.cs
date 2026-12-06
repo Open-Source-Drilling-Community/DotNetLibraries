@@ -792,6 +792,9 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
         {
             int count = geometry_.Cells.Count;
             ApplyInternalFillConfirmation(internalFillConfirmation, annulusAutoFill);
+            bool preserveSuppliedFullInternalColumn =
+                InternalLiquidColumnIsFull() &&
+                inletFlow > 1.0e-12;
             if (inletFlow > 1.0e-12 &&
                 (internalFillConfirmation == InternalFillConfirmationMode.AwaitingPressureConfirmation ||
                  !InternalLiquidColumnIsFull()))
@@ -877,8 +880,9 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
                 internalDensity_[0] * specification_.Hydraulics.Gravity * System.Math.Cos(topCell.Inclination) * topHalfLength +
                 commandedInletLoss.PressureGradient * topHalfLength +
                 internalDensity_[0] * topHalfLength / topCell.InternalArea * commandedInletAcceleration;
+            bool passiveInletEligible = System.Math.Abs(inletFlow) <= 1.0e-12;
             if (passiveInletSupplyPressure is double supplyPressure &&
-                (System.Math.Abs(inletFlow) <= 1.0e-12 || requiredInletPressure < supplyPressure))
+                passiveInletEligible && requiredInletPressure < supplyPressure)
             {
                 HydraulicLossResult passiveInletLoss = CellLoss(HydraulicConduit.CircularPipe, 0,
                     previousInletFlow, internalDensity_[0], topCell.InternalArea, topCell.InternalHydraulicDiameter,
@@ -1045,6 +1049,17 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
                 annularFlow_[0],
                 annularFlow_[^1],
                 annulusAutoFill);
+            if (preserveSuppliedFullInternalColumn)
+            {
+                // Once the string is full, the transient cell masses already represent pressure
+                // compression. Reinterpreting their short-period inlet/bit flow imbalance as an
+                // unpressurised free-surface movement double-counts that storage. The error is
+                // amplified by pipe above RTE because its capacity uses the changing top-cell
+                // density, and it can repeatedly switch a circulating string into partial-fill
+                // mode. A genuinely empty added stand is unaffected: ReconfigureStringTop leaves
+                // the column non-full before the next hydraulic step.
+                trackedInternalLiquidMass_ = MassBelowLevel(InternalTopDepth(), isInternal: true);
+            }
 
             internalBottomLoss = CellLoss(HydraulicConduit.CircularPipe, last,
                 internalFlow_[^1], internalDensity_[last], bottomCell.InternalArea, bottomCell.InternalHydraulicDiameter,
@@ -1086,7 +1101,8 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
                 inletLoss.PressureGradient * topHalfLength +
                 internalDensity_[0] * topHalfLength / topCell.InternalArea * inletAcceleration;
             PressureTemperatureRange range = specification_.OperatingRange;
-            if (passiveInletSupplyPressure is double finalSupplyPressure &&
+            if (passiveInletEligible &&
+                passiveInletSupplyPressure is double finalSupplyPressure &&
                 calculatedInletPressure < finalSupplyPressure)
             {
                 passiveInletBoundary = true;

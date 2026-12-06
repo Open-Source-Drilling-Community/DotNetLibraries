@@ -19,6 +19,10 @@ public sealed record PlaybackSample(
     double? Azimuth,
     double? Inclination,
     double? DownholeEcd,
+    double? DownholeEcdAge,
+    double? DownholeEcdSensorMeasuredDepth,
+    double? DownholeEcdSensorTrueVerticalDepth,
+    double? DownholePressureAbsolute,
     double? DownholeTemperature,
     double? LagDepth,
     double? ActivePitChange,
@@ -78,7 +82,8 @@ public sealed class AnonymizedPlaybackCase
             "elapsed_s", "block_elevation_m", "top_axial_velocity_m_s", "rop_m_s", "hook_load_n",
             "wob_n", "top_torque_n_m", "hole_depth_m", "bit_depth_m", "top_angular_velocity_rad_s",
             "surface_pressure_pa", "inlet_flow_m3_s", "azimuth_rad", "inclination_rad",
-            "downhole_ecd_kg_m3", "downhole_temperature_k", "lag_depth_m", "active_pit_change_m3",
+            "downhole_ecd_kg_m3", "downhole_ecd_age_s", "downhole_ecd_sensor_md_m", "downhole_ecd_sensor_tvd_rte_m",
+            "downhole_pressure_absolute_pa", "downhole_temperature_k", "lag_depth_m", "active_pit_change_m3",
             "trip_tank_1_m3", "trip_tank_2_m3", "inlet_temperature_k", "inlet_density_kg_m3",
             "rheology_consistency_pa_s_n", "rheology_flow_index"
         };
@@ -104,7 +109,9 @@ public sealed class AnonymizedPlaybackCase
                 Optional("rop_m_s"), Optional("hook_load_n"), Optional("wob_n"), Optional("top_torque_n_m"),
                 Optional("hole_depth_m"), Optional("bit_depth_m"), Optional("top_angular_velocity_rad_s"),
                 Optional("surface_pressure_pa"), Optional("inlet_flow_m3_s"), Optional("azimuth_rad"),
-                Optional("inclination_rad"), Optional("downhole_ecd_kg_m3"), Optional("downhole_temperature_k"),
+                Optional("inclination_rad"), Optional("downhole_ecd_kg_m3"), Optional("downhole_ecd_age_s"),
+                Optional("downhole_ecd_sensor_md_m"), Optional("downhole_ecd_sensor_tvd_rte_m"),
+                Optional("downhole_pressure_absolute_pa"), Optional("downhole_temperature_k"),
                 Optional("lag_depth_m"), Optional("active_pit_change_m3"), Optional("trip_tank_1_m3"),
                 Optional("trip_tank_2_m3"), Required("inlet_temperature_k"), Required("inlet_density_kg_m3"),
                 Required("rheology_consistency_pa_s_n"), Required("rheology_flow_index")));
@@ -192,7 +199,12 @@ public sealed record PlaybackResult(
     bool? FloatValveOpen = null,
     double? FloatValveFlowRate = null,
     double? UnresolvedInternalFillVolume = null,
-    bool? InSlips = null)
+    bool? InSlips = null,
+    double? MeasuredDownholeEcd = null,
+    double? MeasuredDownholeEcdAge = null,
+    double? DownholeEcdSensorMeasuredDepth = null,
+    double? DownholeEcdSensorTrueVerticalDepth = null,
+    double? MeasuredDownholePressureAbsolute = null)
 {
     internal double? DisplayedSurfaceWeightOnBit(bool showUnfiltered)
     {

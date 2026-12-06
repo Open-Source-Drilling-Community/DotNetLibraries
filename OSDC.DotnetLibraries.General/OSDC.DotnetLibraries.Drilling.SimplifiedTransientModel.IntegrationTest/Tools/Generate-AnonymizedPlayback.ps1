@@ -3,6 +3,7 @@ param(
     [string] $SourceZip,
     [Parameter(Mandatory = $true)]
     [string] $OutputCsv,
+    [string] $CaseXml,
     [int] $MaximumElapsedSeconds = 140000,
     [double] $InitialAccessibleBottomHoleDepth = 1350.0,
     [string[]] $ForbiddenIdentityToken = @()
@@ -14,6 +15,61 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem
 $culture = [Globalization.CultureInfo]::InvariantCulture
 $styles = [Globalization.DateTimeStyles]::AllowWhiteSpaces
 $missing = -999.25
+
+if ([string]::IsNullOrWhiteSpace($CaseXml)) {
+    $CaseXml = Join-Path (Split-Path -Parent $OutputCsv) 'AnonymizedPlaybackCase.xml'
+}
+if (-not [IO.File]::Exists($CaseXml)) {
+    throw "The compact case XML is required to locate the downhole ECD sensor and pressure datum: $CaseXml"
+}
+[xml]$caseDocument = [IO.File]::ReadAllText($CaseXml)
+$ecdDefinition = $caseDocument.SimplifiedTransientCase.DownholeEcdMeasurement
+if ($null -eq $ecdDefinition) { throw 'The compact case XML has no DownholeEcdMeasurement definition.' }
+$ecdSensorOffset = [double]::Parse($ecdDefinition.representativeDistanceAboveBit, $culture)
+$ecdSensorOffsetMinimum = [double]::Parse($ecdDefinition.minimumDistanceAboveBit, $culture)
+$ecdSensorOffsetMaximum = [double]::Parse($ecdDefinition.maximumDistanceAboveBit, $culture)
+$ecdSurfacePressure = [double]::Parse($ecdDefinition.surfaceAbsolutePressure, $culture)
+$ecdGravity = [double]::Parse($ecdDefinition.gravity, $culture)
+if ($ecdDefinition.equivalentDensityUnit -ne 'kg/m3' -or
+    $ecdDefinition.measurementDepthReference -ne 'MD' -or
+    $ecdDefinition.verticalDepthReference -ne 'TVDRTE' -or
+    $ecdDefinition.pressureReference -ne 'absolute' -or
+    $ecdDefinition.surfacePressureReference -ne 'atmospheric' -or
+    $ecdSensorOffsetMinimum -lt 0.0 -or
+    $ecdSensorOffset -lt $ecdSensorOffsetMinimum -or
+    $ecdSensorOffset -gt $ecdSensorOffsetMaximum -or
+    $ecdSurfacePressure -le 0.0 -or $ecdGravity -le 0.0) {
+    throw 'The DownholeEcdMeasurement definition has inconsistent units, references, or sensor offsets.'
+}
+$ecdVerticalDepthPoints = @($ecdDefinition.VerticalDepthProfile.Point | ForEach-Object {
+    [pscustomobject]@{
+        Md = [double]::Parse($_.md, $culture)
+        Tvd = [double]::Parse($_.tvdRte, $culture)
+    }
+} | Sort-Object Md)
+if ($ecdVerticalDepthPoints.Count -lt 2) {
+    throw 'The DownholeEcdMeasurement vertical-depth profile requires at least two points.'
+}
+for ($pointIndex = 1; $pointIndex -lt $ecdVerticalDepthPoints.Count; $pointIndex++) {
+    if ($ecdVerticalDepthPoints[$pointIndex].Md -le $ecdVerticalDepthPoints[$pointIndex - 1].Md -or
+        $ecdVerticalDepthPoints[$pointIndex].Tvd -lt $ecdVerticalDepthPoints[$pointIndex - 1].Tvd) {
+        throw 'The DownholeEcdMeasurement vertical-depth profile must increase monotonically in MD and TVDRTE.'
+    }
+}
+
+function Interpolate-EcdTvd([double] $measuredDepth) {
+    if ($measuredDepth -lt $ecdVerticalDepthPoints[0].Md -or
+        $measuredDepth -gt $ecdVerticalDepthPoints[-1].Md) { return $null }
+    for ($pointIndex = 1; $pointIndex -lt $ecdVerticalDepthPoints.Count; $pointIndex++) {
+        $upper = $ecdVerticalDepthPoints[$pointIndex]
+        if ($measuredDepth -le $upper.Md) {
+            $lower = $ecdVerticalDepthPoints[$pointIndex - 1]
+            $fraction = ($measuredDepth - $lower.Md) / ($upper.Md - $lower.Md)
+            return $lower.Tvd + $fraction * ($upper.Tvd - $lower.Tvd)
+        }
+    }
+    return $null
+}
 $names = @(
     'BLOCKPOS', 'ROP', 'HKLD', 'WOB', 'TORQ', 'DEPTH_HOLE', 'DEPTH_BIT',
     'RPM_SURF', 'PUMP_PRESS', 'MUD_FLOW_IN', 'NB_AZI', 'NB_INCLINATION',
@@ -72,7 +128,7 @@ try {
         if ($directory) { [IO.Directory]::CreateDirectory($directory) | Out-Null }
         $writer = [IO.StreamWriter]::new($OutputCsv, $false, [Text.UTF8Encoding]::new($false))
         try {
-            $writer.WriteLine('elapsed_s,block_elevation_m,top_axial_velocity_m_s,rop_m_s,hook_load_n,wob_n,top_torque_n_m,hole_depth_m,bit_depth_m,top_angular_velocity_rad_s,surface_pressure_pa,inlet_flow_m3_s,azimuth_rad,inclination_rad,downhole_ecd_kg_m3,downhole_temperature_k,lag_depth_m,active_pit_change_m3,trip_tank_1_m3,trip_tank_2_m3,inlet_temperature_k,inlet_density_kg_m3,rheology_consistency_pa_s_n,rheology_flow_index')
+            $writer.WriteLine('elapsed_s,block_elevation_m,top_axial_velocity_m_s,rop_m_s,hook_load_n,wob_n,top_torque_n_m,hole_depth_m,bit_depth_m,top_angular_velocity_rad_s,surface_pressure_pa,inlet_flow_m3_s,azimuth_rad,inclination_rad,downhole_ecd_kg_m3,downhole_ecd_age_s,downhole_ecd_sensor_md_m,downhole_ecd_sensor_tvd_rte_m,downhole_pressure_absolute_pa,downhole_temperature_k,lag_depth_m,active_pit_change_m3,trip_tank_1_m3,trip_tank_2_m3,inlet_temperature_k,inlet_density_kg_m3,rheology_consistency_pa_s_n,rheology_flow_index')
             $state = @{}
             $updated = @{}
             $start = $null
@@ -141,10 +197,29 @@ try {
                     if ($null -ne $values.DEPTH_HOLE) {
                         $effectiveHoleDepth = [math]::Max($effectiveHoleDepth, [double]$values.DEPTH_HOLE)
                     }
+                    $ecdSensorMd = $null
+                    $ecdSensorTvd = $null
+                    $ecdAbsolutePressure = $null
+                    $ecdAge = if ($null -ne $values.DH_PRESS_ECD) {
+                        ($next - $updated.DH_PRESS_ECD).TotalSeconds
+                    } else { $null }
+                    if ($null -ne $values.DH_PRESS_ECD -and $null -ne $values.DEPTH_BIT) {
+                        $candidateSensorMd = [double]$values.DEPTH_BIT - $ecdSensorOffset
+                        if ($candidateSensorMd -ge 0.0) {
+                            $candidateSensorTvd = Interpolate-EcdTvd $candidateSensorMd
+                            if ($null -ne $candidateSensorTvd) {
+                                $ecdSensorMd = $candidateSensorMd
+                                $ecdSensorTvd = [double]$candidateSensorTvd
+                                $ecdAbsolutePressure = $ecdSurfacePressure +
+                                    [double]$values.DH_PRESS_ECD * $ecdGravity * $ecdSensorTvd
+                            }
+                        }
+                    }
                     $row = @(
                         $elapsed, (F $block), (F $axial), (F $rop), (F $hook), (F $wob), (F $values.TORQ),
                         (F $effectiveHoleDepth), (F $values.DEPTH_BIT), (F $omega), (F $spp), (F $flow),
-                        (F $azimuth), (F $inclination), (F $values.DH_PRESS_ECD), (F $temperature),
+                        (F $azimuth), (F $inclination), (F $values.DH_PRESS_ECD), (F $ecdAge),
+                        (F $ecdSensorMd), (F $ecdSensorTvd), (F $ecdAbsolutePressure), (F $temperature),
                         (F $values.DEPTH_RETURNS), (F $pit), (F $trip1), (F $trip2),
                         '298.15', '1360', '0.105', '0.72'
                     )

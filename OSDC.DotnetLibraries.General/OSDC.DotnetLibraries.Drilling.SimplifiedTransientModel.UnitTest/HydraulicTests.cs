@@ -296,6 +296,78 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel.UnitTest
         }
 
         [Test]
+        public void PressurizingFullStringAboveRotaryTableDoesNotCreateFalseEmptyColumn()
+        {
+            const double atmosphericPressure = 101325.0;
+            const double pipeAboveRotaryTable = 40.0;
+            const double initialFlow = 0.003;
+            const double targetFlow = 0.005;
+            SimulationSpecification source = CreateGrowthSpecification(
+                liquidLevels: new LiquidLevelTrackingOptions(
+                    InitialInternalLiquidLevelDepth: -pipeAboveRotaryTable,
+                    InitialAnnularLiquidLevelDepth: 0.0,
+                    AnnulusAutoFill: true,
+                    FreeSurfacePressure: atmosphericPressure));
+            HydraulicOptions hydraulics = source.Hydraulics;
+            DrillStringSection[] stringSections = source.DrillStringSections
+                .Select((section, index) => index == source.DrillStringSections.Count - 1
+                    ? section with { EndLength = 135.0 }
+                    : section)
+                .ToArray();
+            SimulationSpecification specification = new(
+                new InitializationGeometry(pipeAboveRotaryTable, 95.0, 100.0),
+                new GridOptions(
+                    source.Grid.NominalCellLength,
+                    source.Grid.MinimumCellLength,
+                    50.0,
+                    source.Grid.LengthTolerance),
+                stringSections,
+                source.WellboreSections,
+                source.Trajectory,
+                source.Temperatures,
+                source.Pvt,
+                source.Rheology,
+                source.OperatingRange,
+                source.Mechanics,
+                hydraulics,
+                source.BitRock,
+                source.Cuttings,
+                source.DetournayBitRock,
+                source.FloatValve,
+                source.HeatTransfer,
+                source.MudPropertyVariation,
+                source.Calibration);
+            GridBuildResult gridResult = PreparedGridBuilder.Build(specification);
+            Assert.That(gridResult.IsSuccess, Is.True, JoinIssues(gridResult.Validation));
+            PreparedGrid grid = gridResult.Grid!;
+            HydraulicGeometry geometry = HydraulicGeometryBuilder.Build(specification, grid).Geometry!;
+            HydraulicSteadyResult steadyResult = HydraulicSteadyStateSolver.Solve(
+                specification, geometry,
+                new HydraulicSteadyInputs(initialFlow, atmosphericPressure));
+            Assert.That(steadyResult.IsSuccess, Is.True, JoinIssues(steadyResult.Validation));
+            HydraulicSteadySnapshot steady = steadyResult.Snapshot!;
+            HydraulicTransientSystem system = new(specification, geometry, steady);
+
+            HydraulicTransientStepResult result = null!;
+            const double timeStep = 0.05;
+            for (double time = 0.0; time < 30.0 - 1.0e-12; time += timeStep)
+            {
+                double flow = initialFlow + (targetFlow - initialFlow) *
+                    System.Math.Min(1.0, (time + timeStep) / 20.0);
+                result = system.Advance(timeStep, new HydraulicTransientInputs(
+                    flow, atmosphericPressure, AnnulusAutoFill: true,
+                    PassiveInletSupplyPressure: atmosphericPressure));
+                Assert.That(result.IsSuccess, Is.True, JoinIssues(result.Validation));
+                Assert.That(result.Snapshot.InternalLiquidLevelDepth,
+                    Is.EqualTo(-pipeAboveRotaryTable).Within(specification.Grid.LengthTolerance));
+            }
+
+            Assert.That(result.Snapshot.InletPressure, Is.GreaterThan(atmosphericPressure));
+            Assert.That(result.Snapshot.AppliedInletFlowRate,
+                Is.EqualTo(targetFlow).Within(1.0e-12));
+        }
+
+        [Test]
         public void HydraulicallyIdenticalMovingSectionBoundaryDoesNotCreateSurfaceCutCell()
         {
             SimulationSpecification baseline = CreateSpecification();
@@ -867,9 +939,13 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel.UnitTest
             SimulationSpecification specification = CreateSpecification(includeSteadyHydraulics: true);
             HydraulicGeometry geometry = HydraulicGeometryBuilder.Build(
                 specification, PreparedGridBuilder.Build(specification).Grid!).Geometry!;
-            HydraulicSteadySnapshot steady = HydraulicSteadyStateSolver.Solve(
+            HydraulicSteadySnapshot staticState = HydraulicSteadyStateSolver.Solve(
                 specification, geometry,
-                new HydraulicSteadyInputs(initialFlow, atmosphericPressure)).Snapshot!;
+                new HydraulicSteadyInputs(0.0, atmosphericPressure)).Snapshot!;
+            HydraulicSteadySnapshot steady = staticState with
+            {
+                VolumetricFlowRate = initialFlow
+            };
             HydraulicTransientSystem system = new(specification, geometry, steady);
 
             HydraulicTransientStepResult changed = system.Advance(
@@ -951,6 +1027,34 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel.UnitTest
             Assert.That(result.Validation.Issues.Any(issue =>
                 issue.Code == "HYDRAULIC_PASSIVE_INLET_SUPPLY" &&
                 issue.Severity == ValidationSeverity.Warning), Is.True);
+        }
+
+        [Test]
+        public void PositivePrescribedFlowIsNotReplacedByPassiveAtmosphericSupply()
+        {
+            const double initialFlow = 0.0001;
+            const double reducedPositiveFlow = 0.00002;
+            const double atmosphericPressure = 101325.0;
+            SimulationSpecification specification = CreateSpecification(includeFloatValve: true);
+            HydraulicGeometry geometry = HydraulicGeometryBuilder.Build(
+                specification, PreparedGridBuilder.Build(specification).Grid!).Geometry!;
+            HydraulicSteadySnapshot steady = HydraulicSteadyStateSolver.Solve(
+                specification, geometry,
+                new HydraulicSteadyInputs(initialFlow, atmosphericPressure)).Snapshot!;
+            HydraulicTransientSystem system = new(specification, geometry, steady);
+
+            HydraulicTransientStepResult result = system.Advance(
+                0.02,
+                new HydraulicTransientInputs(
+                    reducedPositiveFlow,
+                    atmosphericPressure,
+                    PassiveInletSupplyPressure: atmosphericPressure));
+
+            Assert.That(result.IsSuccess, Is.True, JoinIssues(result.Validation));
+            Assert.That(result.Snapshot.AppliedInletFlowRate,
+                Is.EqualTo(reducedPositiveFlow).Within(1.0e-12));
+            Assert.That(result.Validation.Issues.Any(issue =>
+                issue.Code == "HYDRAULIC_PASSIVE_INLET_SUPPLY"), Is.False);
         }
 
         [Test]

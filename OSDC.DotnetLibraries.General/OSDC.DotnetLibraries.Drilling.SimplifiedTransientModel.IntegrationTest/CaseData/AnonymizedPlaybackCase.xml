@@ -67,6 +67,56 @@
     <Point md="2000" internal="332.15" annular="342.95" />
     <Point md="2200" internal="339.15" annular="349.95" />
   </TemperatureProfiles>
+  <!-- The pressure-port position is not reported within its 4.23 m module. The module midpoint is retained as the representative sensor position, with its full BHA interval preserved as uncertainty. -->
+  <DownholeEcdMeasurement equivalentDensityUnit="kg/m3"
+                          measurementDepthReference="MD" verticalDepthReference="TVDRTE"
+                          minimumDistanceAboveBit="33.63" maximumDistanceAboveBit="37.86"
+                          representativeDistanceAboveBit="35.745" positionBasis="module-midpoint"
+                          pressureReference="absolute" surfacePressureReference="atmospheric"
+                          surfaceAbsolutePressure="101325" gravity="9.80665">
+    <VerticalDepthProfile>
+      <Point md="0" tvdRte="0" />
+      <Point md="1404.5" tvdRte="1404.4" />
+      <Point md="1425.0" tvdRte="1424.9" />
+      <Point md="1450.0" tvdRte="1449.9" />
+      <Point md="1475.0" tvdRte="1474.9" />
+      <Point md="1500.0" tvdRte="1499.9" />
+      <Point md="1525.0" tvdRte="1524.8" />
+      <Point md="1550.0" tvdRte="1549.6" />
+      <Point md="1575.0" tvdRte="1574.1" />
+      <Point md="1600.0" tvdRte="1598.4" />
+      <Point md="1625.0" tvdRte="1622.3" />
+      <Point md="1650.0" tvdRte="1645.9" />
+      <Point md="1675.0" tvdRte="1669.0" />
+      <Point md="1700.0" tvdRte="1691.7" />
+      <Point md="1725.0" tvdRte="1713.7" />
+      <Point md="1750.0" tvdRte="1735.2" />
+      <Point md="1775.0" tvdRte="1755.9" />
+      <Point md="1800.0" tvdRte="1776.0" />
+      <Point md="1825.0" tvdRte="1795.3" />
+      <Point md="1850.0" tvdRte="1813.8" />
+      <Point md="1875.0" tvdRte="1831.4" />
+      <Point md="1900.0" tvdRte="1848.1" />
+      <Point md="1925.0" tvdRte="1863.8" />
+      <Point md="1950.0" tvdRte="1878.6" />
+      <Point md="1975.0" tvdRte="1892.3" />
+      <Point md="2000.0" tvdRte="1905.0" />
+      <Point md="2025.0" tvdRte="1916.6" />
+      <Point md="2050.0" tvdRte="1927.1" />
+      <Point md="2075.0" tvdRte="1936.4" />
+      <Point md="2100.0" tvdRte="1944.6" />
+      <Point md="2120.0" tvdRte="1950.3" />
+      <Point md="2121.0" tvdRte="1950.5" />
+      <Point md="2122.0" tvdRte="1950.8" />
+      <Point md="2123.0" tvdRte="1951.0" />
+      <Point md="2123.5" tvdRte="1951.2" />
+      <Point md="2124.0" tvdRte="1951.3" />
+      <Point md="2125.0" tvdRte="1951.6" />
+      <Point md="2130.0" tvdRte="1952.8" />
+      <Point md="2137.0" tvdRte="1954.5" />
+    </VerticalDepthProfile>
+  </DownholeEcdMeasurement>
+
   <Assumptions>
     <Assumption>The case identifier, source timestamps, field, well, operator, and rig identifiers are deliberately absent. Playback time starts at zero.</Assumption>
     <Assumption>The playback spans RIH, drilling, circulation, and the first POOH interval. Source sentinel values and implausible spikes are stored as missing values, not imputed measurements.</Assumption>
@@ -83,6 +133,8 @@
     <Assumption>The six-parameter PVT reference represents a 1.36 specific-gravity oil-based mud. Time-varying inlet density and rheology use the playback priors and the simulator's formulation correction.</Assumption>
     <Assumption>Inlet temperature is unavailable. A 298.15 K prior is used with uncertainty; the geothermal boundary is 277.15 K at seabed and increases 0.035 K/m below seabed.</Assumption>
     <Assumption>Formation strength starts at 50 MPa and is held beyond the last station. It is a calibration prior rather than a measurement.</Assumption>
+    <Assumption>The measured MWD ECD channel is retained in kg/m3 without source timestamps or identifiers. The annular pressure module spans 33.63 to 37.86 m above the bit in the documented BHA. Because the exact pressure-port coordinate within that module is unavailable, measurement MD uses the 35.745 m module midpoint and retains the full interval as position uncertainty.</Assumption>
+    <Assumption>Measured ECD pressure is reconstructed at the sensor TVDRTE as 101325 Pa atmospheric pressure plus ECD times 9.80665 m/s2 times TVDRTE. The atmospheric datum is the top of the annulus immediately below the drill floor; MD remains a separate spatial coordinate and is never substituted for TVD in the pressure conversion.</Assumption>
     <Assumption>Downhole bit torque is not measured. On-bottom torque is estimated by subtracting a robust off-bottom rotating surface-torque tare.</Assumption>
     <Assumption>No flow-out paddle channel is available. Active-pit and trip-tank changes are retained as contextual measurements; they are not treated as direct flow-out.</Assumption>
   </Assumptions>

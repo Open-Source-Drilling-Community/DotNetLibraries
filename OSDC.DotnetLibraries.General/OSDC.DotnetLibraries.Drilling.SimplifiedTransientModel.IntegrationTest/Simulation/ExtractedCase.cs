@@ -18,6 +18,14 @@ public sealed record ExtractedStringSection(
 public sealed record ExtractedWellSection(double Start, double End, double Diameter, double Roughness);
 public sealed record ExtractedSurveyStation(double MeasuredDepth, double Inclination, double Azimuth);
 public sealed record ExtractedTemperaturePoint(double MeasuredDepth, double Internal, double Annular);
+public sealed record ExtractedVerticalDepthPoint(double MeasuredDepth, double TrueVerticalDepthReference);
+public sealed record ExtractedDownholeEcdMeasurement(
+    double MinimumDistanceAboveBit,
+    double MaximumDistanceAboveBit,
+    double RepresentativeDistanceAboveBit,
+    double SurfaceAbsolutePressure,
+    double Gravity,
+    IReadOnlyList<ExtractedVerticalDepthPoint> VerticalDepthProfile);
 
 public enum BhaPlaybackPolicy
 {
@@ -60,6 +68,7 @@ public sealed record ExtractedEightInchCase(
     IReadOnlyList<ExtractedWellSection> WellSections,
     IReadOnlyList<ExtractedSurveyStation> Survey,
     IReadOnlyList<ExtractedTemperaturePoint> Temperatures,
+    ExtractedDownholeEcdMeasurement DownholeEcdMeasurement,
     IReadOnlyList<string> Assumptions,
     double? BhaPressureLossCoefficient = null,
     BhaPlaybackPolicy BhaPlaybackPolicy = BhaPlaybackPolicy.EstimateFromSpp)
@@ -102,6 +111,50 @@ public sealed record ExtractedEightInchCase(
         }
         XElement? initialCuttings = root.Element("InitialCuttings");
         XElement floatValve = Require("FloatValve");
+        XElement ecdMeasurement = Require("DownholeEcdMeasurement");
+        if (ecdMeasurement.Attribute("equivalentDensityUnit")?.Value != "kg/m3" ||
+            ecdMeasurement.Attribute("measurementDepthReference")?.Value != "MD" ||
+            ecdMeasurement.Attribute("verticalDepthReference")?.Value != "TVDRTE" ||
+            ecdMeasurement.Attribute("pressureReference")?.Value != "absolute" ||
+            ecdMeasurement.Attribute("surfacePressureReference")?.Value != "atmospheric")
+        {
+            throw new InvalidDataException(
+                "DownholeEcdMeasurement must use kg/m3, MD, TVDRTE, absolute pressure, and an atmospheric surface reference.");
+        }
+        double ecdMinimumOffset = Number(
+            ecdMeasurement.Attribute("minimumDistanceAboveBit"), "minimum ECD sensor distance above bit");
+        double ecdMaximumOffset = Number(
+            ecdMeasurement.Attribute("maximumDistanceAboveBit"), "maximum ECD sensor distance above bit");
+        double ecdRepresentativeOffset = Number(
+            ecdMeasurement.Attribute("representativeDistanceAboveBit"), "representative ECD sensor distance above bit");
+        double ecdSurfacePressure = Number(
+            ecdMeasurement.Attribute("surfaceAbsolutePressure"), "ECD surface absolute pressure");
+        double ecdGravity = Number(ecdMeasurement.Attribute("gravity"), "ECD gravity");
+        ExtractedVerticalDepthPoint[] ecdVerticalDepth =
+            (ecdMeasurement.Element("VerticalDepthProfile") ??
+                throw new InvalidDataException("DownholeEcdMeasurement requires a VerticalDepthProfile."))
+            .Elements("Point")
+            .Select(point => new ExtractedVerticalDepthPoint(
+                Number(point.Attribute("md"), "ECD profile MD"),
+                Number(point.Attribute("tvdRte"), "ECD profile TVDRTE")))
+            .ToArray();
+        if (!double.IsFinite(ecdMinimumOffset) || ecdMinimumOffset < 0.0 ||
+            !double.IsFinite(ecdMaximumOffset) || ecdMaximumOffset < ecdMinimumOffset ||
+            !double.IsFinite(ecdRepresentativeOffset) || ecdRepresentativeOffset < ecdMinimumOffset ||
+            ecdRepresentativeOffset > ecdMaximumOffset || !double.IsFinite(ecdSurfacePressure) ||
+            ecdSurfacePressure <= 0.0 || !double.IsFinite(ecdGravity) || ecdGravity <= 0.0 ||
+            ecdVerticalDepth.Length < 2 ||
+            ecdVerticalDepth.Any(point => !double.IsFinite(point.MeasuredDepth) || point.MeasuredDepth < 0.0 ||
+                !double.IsFinite(point.TrueVerticalDepthReference) || point.TrueVerticalDepthReference < 0.0) ||
+            ecdVerticalDepth.Zip(ecdVerticalDepth.Skip(1), (left, right) =>
+                right.MeasuredDepth > left.MeasuredDepth &&
+                right.TrueVerticalDepthReference >= left.TrueVerticalDepthReference).Any(valid => !valid))
+        {
+            throw new InvalidDataException("DownholeEcdMeasurement contains invalid sensor or vertical-depth data.");
+        }
+        ExtractedDownholeEcdMeasurement parsedEcdMeasurement = new(
+            ecdMinimumOffset, ecdMaximumOffset, ecdRepresentativeOffset,
+            ecdSurfacePressure, ecdGravity, ecdVerticalDepth);
 
         return new ExtractedEightInchCase(
             root.Attribute("name")?.Value ?? "8-inch drilling case",
@@ -148,6 +201,7 @@ public sealed record ExtractedEightInchCase(
             Require("TemperatureProfiles").Elements("Point").Select(point => new ExtractedTemperaturePoint(
                 Number(point.Attribute("md"), "temperature MD"), Number(point.Attribute("internal"), "internal temperature"),
                 Number(point.Attribute("annular"), "annular temperature"))).ToArray(),
+            parsedEcdMeasurement,
             Require("Assumptions").Elements("Assumption").Select(item => item.Value.Trim()).ToArray(),
             bhaCoefficient,
             bhaPolicy);

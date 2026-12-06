@@ -10,6 +10,147 @@ string casePath = Path.Combine(AppContext.BaseDirectory, "CaseData", "EightInchD
 string playbackCasePath = Path.Combine(AppContext.BaseDirectory, "CaseData", "AnonymizedPlaybackCase.xml");
 string playbackDataPath = Path.Combine(AppContext.BaseDirectory, "CaseData", "AnonymizedPlayback.csv");
 
+if (args.Contains("--pressure-continuity-smoke", StringComparer.OrdinalIgnoreCase))
+{
+    int casePathOption = Array.FindIndex(args, value =>
+        value.Equals("--case-path", StringComparison.OrdinalIgnoreCase));
+    string diagnosticCasePath = casePathOption >= 0 && casePathOption + 1 < args.Length
+        ? Path.GetFullPath(args[casePathOption + 1])
+        : playbackCasePath;
+    const double outletPressure = 101_325.0;
+    const double flowRate = 0.058;
+    const double timeStep = 0.05;
+    EightInchRuntime runtime = EightInchCaseFactory.Create(
+        diagnosticCasePath,
+        includeTransientHeatTransfer: false,
+        cuttingsTransportMode: CuttingsTransportMode.NoCuttings,
+        maximumRateOfPenetration: 0.0,
+        initialTopOfStringElevation: 40.0,
+        maximumTopOfStringElevation: 45.0,
+        initialInternalLiquidLevelDepth: -40.0,
+        initialBitDepth: 1_800.0,
+        initialBottomHoleDepth: 1_812.0);
+    double minimumSpp = double.PositiveInfinity;
+    double maximumSpp = 0.0;
+    double minimumLevel = double.PositiveInfinity;
+    double maximumLevel = double.NegativeInfinity;
+    double minimumDeepEcd = double.PositiveInfinity;
+    double maximumDeepEcd = double.NegativeInfinity;
+    double maximumHookLoadStep = 0.0;
+    double maximumHookLoadStepTime = 0.0;
+    double previousHookLoad = runtime.Simulation.GetSnapshot().Mechanics.TopForce;
+    double previousAxialVelocity = double.NaN;
+    int atmosphericSamples = 0;
+    bool pressurized = false;
+    for (double time = 0.0; time < 30.0 - 1.0e-12; time += timeStep)
+    {
+        double axialVelocity = time < 2.0
+            ? -0.1 * time / 2.0
+            : time < 14.0
+                ? -0.1
+                : time < 16.0
+                    ? -0.1 + 0.2 * (time - 14.0) / 2.0
+                    : 0.1;
+        CoupledStepResult result = runtime.Simulation.Advance(
+            timeStep,
+            new CoupledStepInputs(
+                axialVelocity,
+                14.5,
+                flowRate,
+                outletPressure,
+                AnnulusAutoFill: true,
+                PassiveInletSupplyPressure: outletPressure));
+        if (!result.IsSuccess)
+        {
+            throw new InvalidOperationException(string.Join(Environment.NewLine,
+                result.Validation.Issues.Select(issue => $"{issue.Code}: {issue.Message}")));
+        }
+        HydraulicTransientSnapshot hydraulics = result.Snapshot.Hydraulics;
+        double hookLoad = result.Snapshot.Mechanics.TopForce;
+        double timeWithinHalfStroke = time < 15.0 ? time : time - 15.0;
+        if (axialVelocity == previousAxialVelocity && timeWithinHalfStroke >= 1.0)
+        {
+            double hookLoadStep = Math.Abs(hookLoad - previousHookLoad);
+            if (hookLoadStep > maximumHookLoadStep)
+            {
+                maximumHookLoadStep = hookLoadStep;
+                maximumHookLoadStepTime = time + timeStep;
+            }
+        }
+        previousHookLoad = hookLoad;
+        previousAxialVelocity = axialVelocity;
+        double spp = hydraulics.InletPressure - outletPressure;
+        maximumSpp = Math.Max(maximumSpp, spp);
+        pressurized |= spp > 1.0e6;
+        if (pressurized)
+        {
+            minimumSpp = Math.Min(minimumSpp, spp);
+            minimumLevel = Math.Min(minimumLevel, hydraulics.InternalLiquidLevelDepth);
+            maximumLevel = Math.Max(maximumLevel, hydraulics.InternalLiquidLevelDepth);
+            if (spp < 1.0)
+            {
+                atmosphericSamples++;
+            }
+            for (int index = 0; index < hydraulics.CellMeasuredDepth.Count; index++)
+            {
+                double measuredDepth = hydraulics.CellMeasuredDepth[index];
+                if (measuredDepth < 1_600.0)
+                {
+                    continue;
+                }
+                double verticalDepth = InterpolateVerticalDepth(
+                    runtime.Case.DownholeEcdMeasurement.VerticalDepthProfile, measuredDepth);
+                if (verticalDepth <= 1.0)
+                {
+                    continue;
+                }
+                double equivalentDensity =
+                    (hydraulics.AnnularCellPressure[index] -
+                     runtime.Case.DownholeEcdMeasurement.SurfaceAbsolutePressure) /
+                    (runtime.Case.DownholeEcdMeasurement.Gravity * verticalDepth);
+                minimumDeepEcd = Math.Min(minimumDeepEcd, equivalentDensity);
+                maximumDeepEcd = Math.Max(maximumDeepEcd, equivalentDensity);
+            }
+        }
+    }
+    Console.WriteLine($"PRESSURE_CONTINUITY: spp={minimumSpp / 1.0e5:F3}->" +
+        $"{maximumSpp / 1.0e5:F3}bar, internalLevel={minimumLevel:F6}->" +
+        $"{maximumLevel:F6}mMD, deepECD={minimumDeepEcd:F1}->{maximumDeepEcd:F1}kg/m3, " +
+        $"maxHookStep={maximumHookLoadStep / 1.0e3:F2}kN@{maximumHookLoadStepTime:F2}s, " +
+        $"atmosphericSamples={atmosphericSamples}.");
+    if (!pressurized || minimumSpp <= 0.25 * maximumSpp || atmosphericSamples > 0 ||
+        minimumDeepEcd <= 0.0 || maximumDeepEcd >= 2_500.0 ||
+        maximumHookLoadStep >= 100_000.0)
+    {
+        Environment.ExitCode = 1;
+    }
+    return;
+}
+
+static double InterpolateVerticalDepth(
+    IReadOnlyList<ExtractedVerticalDepthPoint> profile,
+    double measuredDepth)
+{
+    if (measuredDepth <= profile[0].MeasuredDepth)
+    {
+        return profile[0].TrueVerticalDepthReference;
+    }
+    for (int index = 1; index < profile.Count; index++)
+    {
+        ExtractedVerticalDepthPoint upper = profile[index];
+        if (measuredDepth > upper.MeasuredDepth)
+        {
+            continue;
+        }
+        ExtractedVerticalDepthPoint lower = profile[index - 1];
+        double fraction = (measuredDepth - lower.MeasuredDepth) /
+            (upper.MeasuredDepth - lower.MeasuredDepth);
+        return lower.TrueVerticalDepthReference + fraction *
+            (upper.TrueVerticalDepthReference - lower.TrueVerticalDepthReference);
+    }
+    return profile[^1].TrueVerticalDepthReference;
+}
+
 if (args.Contains("--playback-smoke", StringComparer.OrdinalIgnoreCase))
 {
     int target = 180;

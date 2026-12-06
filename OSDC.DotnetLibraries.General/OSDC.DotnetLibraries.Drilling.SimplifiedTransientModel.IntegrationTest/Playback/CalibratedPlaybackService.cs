@@ -1880,7 +1880,12 @@ public sealed class CalibratedPlaybackService : IAsyncDisposable
             estimate.Hydraulics.FloatValveOpen,
             estimate.Hydraulics.FloatValveFlowRate,
             estimate.Hydraulics.UnresolvedInternalFillVolume,
-            InSlips: inSlips);
+            InSlips: inSlips,
+            MeasuredDownholeEcd: sample.DownholeEcd,
+            MeasuredDownholeEcdAge: sample.DownholeEcdAge,
+            DownholeEcdSensorMeasuredDepth: sample.DownholeEcdSensorMeasuredDepth,
+            DownholeEcdSensorTrueVerticalDepth: sample.DownholeEcdSensorTrueVerticalDepth,
+            MeasuredDownholePressureAbsolute: sample.DownholePressureAbsolute);
     }
 
     private ValidationResult ApplyCalibration(SimulationCalibration calibration)
