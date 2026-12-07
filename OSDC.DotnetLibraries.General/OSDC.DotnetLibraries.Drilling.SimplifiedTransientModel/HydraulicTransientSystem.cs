@@ -537,6 +537,37 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
             Restore(checkpoint);
         }
 
+        internal void RestoreProjectedState(object state, HydraulicGeometry geometry, bool useReferenceMud)
+        {
+            var checkpoint = (Checkpoint)state;
+            Restore(checkpoint with { Geometry = geometry });
+            if (!useReferenceMud) return;
+
+            // The steady solver uses the calibrated reference mud. Evaluate its PVT
+            // at the accepted pressures and temperatures before any remap or step.
+            double oldMass = TotalMass();
+            int count = geometry.Cells.Count;
+            internalDensity_ = new double[count];
+            annularDensity_ = new double[count];
+            internalMass_ = new double[count];
+            annularMass_ = new double[count];
+            annularMixtureDensity_ = new double[count];
+            internalMudCoordinateMass_ = CreateCoordinateMass(count);
+            annularMudCoordinateMass_ = CreateCoordinateMass(count);
+            for (int index = 0; index < count; index++)
+            {
+                HydraulicCellGeometry cell = geometry.Cells[index];
+                internalDensity_[index] = specification_.Pvt.Density(internalPressure_[index], InternalTemperature(index));
+                annularDensity_[index] = specification_.Pvt.Density(annularPressure_[index], AnnularTemperature(index));
+                internalMass_[index] = internalDensity_[index] * cell.InternalArea * cell.Length;
+                annularMass_[index] = annularDensity_[index] * openAnnularArea_[index] * cell.Length;
+            }
+            cumulativeBoundaryMass_ += TotalMass() - oldMass;
+            trackedInternalLiquidMass_ = MassBelowLevel(internalLiquidLevelDepth_, isInternal: true);
+            trackedAnnularLiquidMass_ = MassBelowLevel(annularLiquidLevelDepth_, isInternal: false);
+            UpdateMixtureDensity();
+        }
+
         public HydraulicTransientStepResult Advance(double timeStep, HydraulicTransientInputs inputs)
         {
             ArgumentNullException.ThrowIfNull(inputs);

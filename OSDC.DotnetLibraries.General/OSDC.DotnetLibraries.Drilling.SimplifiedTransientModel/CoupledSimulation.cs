@@ -703,8 +703,9 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
         /// Atomically captures the current state and creates an independent simulation using the
         /// requested execution modes. Distributed mechanical, hydraulic, bit-rock, and cuttings
         /// state is preserved. Transient-only hydraulic auxiliaries are omitted when steady
-        /// hydraulics is requested, and transient heat transfer can be frozen at the configured
-        /// fixed-temperature profiles.
+        /// hydraulics is requested. Heat transfer can be frozen at the accepted cell temperatures.
+        /// If the projection drops transported mud properties, it evaluates the reference fluid
+        /// at the accepted pressures and temperatures and accounts for the resulting mass change.
         /// </summary>
         public CoupledSimulation ForkWithExecutionModes(
             MechanicalDynamicsMode mechanicalDynamicsMode,
@@ -767,6 +768,21 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
             }
 
             SimulationSpecification source = checkpoint.Specification;
+            bool freezeHeat = freezeTemperatureProfiles && source.HeatTransfer != null;
+            HydraulicGeometry geometry = checkpoint.HydraulicGeometry;
+            FixedTemperatureProfiles temperatures = source.Temperatures;
+            if (freezeHeat)
+            {
+                var thermal = checkpoint.HydraulicSnapshot;
+                geometry = new HydraulicGeometry(geometry.Cells.Select((cell, index) => cell with
+                {
+                    InternalTemperature = thermal.InternalCellTemperature![index],
+                    AnnularTemperature = thermal.AnnularCellTemperature![index]
+                }));
+                temperatures = new FixedTemperatureProfiles(
+                    FreezeProfile(source.Temperatures.Internal, geometry, cell => cell.InternalTemperature),
+                    FreezeProfile(source.Temperatures.Annular, geometry, cell => cell.AnnularTemperature));
+            }
             SimulationCalibration projectedCalibration = checkpoint.Calibration with
             {
                 FullWellGel = hydraulicDynamicsMode == HydraulicDynamicsMode.Transient
@@ -789,7 +805,7 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
                 source.DrillStringSections,
                 source.WellboreSections,
                 source.Trajectory,
-                source.Temperatures,
+                temperatures,
                 source.Pvt,
                 source.Rheology,
                 source.OperatingRange,
@@ -820,18 +836,19 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
             MechanicalSystem mechanics = new(checkpoint.MechanicalMesh, projectedSpecification.Mechanics);
             HydraulicTransientSystem hydraulicSystem = new(
                 projectedSpecification,
-                checkpoint.HydraulicGeometry,
+                geometry,
                 CreateHydraulicSeed(checkpoint));
             CoupledSimulation fork = new(
                 projectedSpecification,
                 mechanics,
                 hydraulicSystem,
-                checkpoint.HydraulicGeometry,
+                geometry,
                 checkpoint.CouplingOptions,
                 onBottomOptions: checkpoint.OnBottomOptions);
 
             mechanics.RestoreState(checkpoint.MechanicalState);
-            hydraulicSystem.RestoreState(checkpoint.HydraulicState);
+            hydraulicSystem.RestoreProjectedState(checkpoint.HydraulicState, geometry,
+                source.MudPropertyVariation != null && projectedSpecification.MudPropertyVariation == null);
             if (fork.bitRock_ != null && checkpoint.BitState != null)
             {
                 fork.bitRock_.RestoreState(checkpoint.BitState);
@@ -853,10 +870,17 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
                 fork.boreholeCollapse_.RestoreState(checkpoint.BoreholeCollapseState);
             }
             fork.calibration_ = projectedCalibration;
-            fork.preparedGrid_ = checkpoint.PreparedGrid;
+            if (!freezeHeat) fork.preparedGrid_ = checkpoint.PreparedGrid;
             fork.initialBottomAxialDisplacement_ = checkpoint.InitialBottomAxialDisplacement;
             return fork;
         }
+
+        private static TemperatureProfile FreezeProfile(TemperatureProfile reference, HydraulicGeometry geometry,
+            Func<HydraulicCellGeometry, double> temperature) =>
+            new TemperatureProfile(
+                new[] { new TemperaturePoint(0.0, temperature(geometry.Cells[0])) }
+                    .Concat(geometry.Cells.Select(cell => new TemperaturePoint(cell.CenterMeasuredDepth, temperature(cell))))
+                    .Concat(reference.Points.Where(point => point.MeasuredDepth > geometry.Cells[^1].CenterMeasuredDepth)));
 
         private static HydraulicSteadySnapshot CreateHydraulicSeed(CoupledSimulationCheckpoint checkpoint)
         {

@@ -778,6 +778,44 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel.UnitTest
         }
 
         [Test]
+        public void SteadyProjectionFreezesTemperaturesAndRebasesReferenceMud()
+        {
+            SimulationSpecification specification = CreateSpecification(includeHeatTransfer: true, includeMudVariation: true);
+            PreparedGrid grid = PreparedGridBuilder.Build(specification).Grid!;
+            HydraulicGeometry geometry = HydraulicGeometryBuilder.Build(specification, grid).Geometry!;
+            MechanicalMesh mesh = MechanicalMeshBuilder.Build(specification).Mesh!;
+            const double flow = 0.0001;
+            const double outlet = 101325.0;
+            HydraulicSteadySnapshot steady = HydraulicSteadyStateSolver.Solve(
+                specification, geometry, new HydraulicSteadyInputs(flow, outlet)).Snapshot!;
+            CoupledSimulation live = new(specification, new MechanicalSystem(mesh, specification.Mechanics),
+                new HydraulicTransientSystem(specification, geometry, steady), geometry);
+            var inputs = new CoupledStepInputs(0.0, 0.0, flow, outlet,
+                InletFluidTemperature: 315.0, InletMudProperties: new(outlet, 315.0, 990.0, 0.05, 1.0),
+                InternalFillConfirmation: InternalFillConfirmationMode.PressureConfirmed);
+            var warmup = live.Advance(0.1, inputs);
+            Assert.That(warmup.IsSuccess, Is.True, JoinIssues(warmup.Validation));
+            var source = warmup.Snapshot.Hydraulics;
+            Assert.That(source.InternalCellTemperature![0], Is.GreaterThan(300.0));
+            Assert.That(source.InternalPvtBlend![0], Is.LessThan(0.0));
+
+            var projected = live.ForkWithExecutionModes(MechanicalDynamicsMode.SteadyState, HydraulicDynamicsMode.SteadyState);
+            var atHandoff = projected.GetSnapshot().Hydraulics;
+            Assert.That(atHandoff.InternalCellTemperature, Is.EqualTo(source.InternalCellTemperature));
+            Assert.That(atHandoff.AnnularCellTemperature, Is.EqualTo(source.AnnularCellTemperature));
+            Assert.That(atHandoff.InternalCellPressure, Is.EqualTo(source.InternalCellPressure));
+            Assert.That(atHandoff.InternalCellDensity[0], Is.EqualTo(specification.Pvt.Density(
+                source.InternalCellPressure[0], source.InternalCellTemperature[0])));
+            Assert.That(atHandoff.MassResidual, Is.EqualTo(source.MassResidual).Within(1.0e-8));
+            Assert.That(atHandoff.InternalLiquidLevelDepth, Is.EqualTo(source.InternalLiquidLevelDepth));
+            Assert.That(atHandoff.AnnularLiquidLevelDepth, Is.EqualTo(source.AnnularLiquidLevelDepth));
+            Assert.That(live.GetSnapshot().Hydraulics.InternalCellDensity, Is.EqualTo(source.InternalCellDensity));
+
+            var step = projected.Advance(0.25, inputs with { InletMudProperties = null });
+            Assert.That(step.IsSuccess, Is.True, JoinIssues(step.Validation));
+        }
+
+        [Test]
         public void SuspendedCuttingsChangeMixtureDensityWithoutChangingMudPvtState()
         {
             SimulationSpecification specification = CreateSpecification(includeCuttings: true);

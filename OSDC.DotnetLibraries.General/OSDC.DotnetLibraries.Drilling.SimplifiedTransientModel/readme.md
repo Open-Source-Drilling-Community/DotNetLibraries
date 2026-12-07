@@ -7,7 +7,7 @@ This .NET 8 library implements a reduced-order transient drilling model coupling
 After publication, add the package to a .NET 8 or compatible project:
 
 ```shell
-dotnet add package OSDC.DotNetLibraries.Drilling.SimplifiedTransientModel --version 0.1.11
+dotnet add package OSDC.DotNetLibraries.Drilling.SimplifiedTransientModel --version 0.1.12
 ```
 
 The package includes the model and calibration APIs. Its dependency is `OSDC.DotnetLibraries.Drilling.Surveying` 1.3.10. The playback dashboard, field data, and test applications are separate projects. The playback application assembles calibration signals from field telemetry, including the hook-load WOB reconstruction and its fusion with bias-corrected surface WOB. The library processes the calibration signals supplied by its caller.
