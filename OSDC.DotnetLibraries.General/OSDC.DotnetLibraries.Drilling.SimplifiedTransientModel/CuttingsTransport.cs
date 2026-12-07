@@ -903,7 +903,29 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
             {
                 throw new ArgumentException("State checkpoint belongs to a different transport solver.", nameof(state));
             }
-            Restore(checkpoint);
+
+            // Coupled retries and forks can restore this checkpoint more than once.
+            Restore(checkpoint with
+            {
+                SuspendedArea = (double[])checkpoint.SuspendedArea.Clone(),
+                BedArea = (double[])checkpoint.BedArea.Clone(),
+                PackedSolidArea = (double[])checkpoint.PackedSolidArea.Clone(),
+                CompactedBedSolidArea = (double[])checkpoint.CompactedBedSolidArea.Clone(),
+                SlipVelocity = (double[])checkpoint.SlipVelocity.Clone(),
+                BaseSlipVelocity = (double[])checkpoint.BaseSlipVelocity.Clone(),
+                CuttingsVelocity = (double[])checkpoint.CuttingsVelocity.Clone(),
+                LarsenBlend = (double[])checkpoint.LarsenBlend.Clone(),
+                LarsenCriticalVelocity = (double[])checkpoint.LarsenCriticalVelocity.Clone(),
+                LarsenEquilibriumBedArea = (double[])checkpoint.LarsenEquilibriumBedArea.Clone(),
+                JalukarCriticalVelocityMultiplier = (double[])checkpoint.JalukarCriticalVelocityMultiplier.Clone(),
+                BassalRemainingCuttingsMultiplier = (double[])checkpoint.BassalRemainingCuttingsMultiplier.Clone(),
+                PackPermeability = (double[])checkpoint.PackPermeability.Clone(),
+                PackPressureGradient = (double[])checkpoint.PackPressureGradient.Clone(),
+                PackOffState = (AnnularPackOffState[])checkpoint.PackOffState.Clone(),
+                BedObstructionPermeability = (double[])checkpoint.BedObstructionPermeability.Clone(),
+                BedObstructionPressureGradient = (double[])checkpoint.BedObstructionPressureGradient.Clone(),
+                BedObstructionState = (BedObstructionState[])checkpoint.BedObstructionState.Clone()
+            });
         }
 
         public CuttingsDomainRemapResult RemapDomain(HydraulicGeometry newGeometry)

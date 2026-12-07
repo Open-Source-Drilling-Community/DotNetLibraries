@@ -1270,6 +1270,16 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
             initialBottomAxialDisplacement_ = bottomDisplacementCheckpoint;
             RestorePerformanceCounters(performanceCheckpoint);
 
+            // Restored solver buffers can be updated in place by a successful subinterval.
+            // Keep an independent snapshot in case a later subinterval rejects the outer step.
+            mechanicalCheckpoint = mechanics_.CaptureState();
+            hydraulicCheckpoint = hydraulics_.CaptureState();
+            bitCheckpoint = bitRock_?.CaptureState();
+            cuttingsCheckpoint = cuttings_?.CaptureState();
+            ledgeIncidentCheckpoint = ledgeIncident_?.CaptureState();
+            boreholeWashoutCheckpoint = boreholeWashout_?.CaptureState();
+            boreholeCollapseCheckpoint = boreholeCollapse_?.CaptureState();
+
             ValidationResult validation = new();
             int intervalCount = (int)System.Math.Ceiling(
                 timeStep / options_.MaximumHydraulicMechanicalCouplingTimeStep);

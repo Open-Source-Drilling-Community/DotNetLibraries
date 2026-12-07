@@ -290,6 +290,35 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel.UnitTest
         }
 
         [Test]
+        public void RepeatedRestorePreservesCuttingsInventoryAndVolumeBalance()
+        {
+            TransportParts parts = CreateParts(System.Math.PI / 2.0, 0.0001);
+            double[] concentration = Enumerable.Repeat(0.05, parts.Geometry.Cells.Count).ToArray();
+            CuttingsTransportSystem transport = new(parts.Specification, parts.Geometry, parts.Hydraulics,
+                new CuttingsTransportInitialState(concentration));
+            CuttingsTransportSnapshot before = transport.GetSnapshot(parts.Hydraulics);
+            object checkpoint = transport.CaptureState();
+            transport.RestoreState(checkpoint);
+
+            CuttingsTransportInputs inputs = new(0.0, 0.0);
+            CuttingsTransportStepResult first = transport.Advance(10.0, parts.Hydraulics, inputs);
+            Assert.That(first.IsSuccess, Is.True, JoinIssues(first.Validation));
+            Assert.That(first.Snapshot.TotalDepositedVolume, Is.GreaterThan(before.TotalDepositedVolume));
+
+            transport.RestoreState(checkpoint);
+            CuttingsTransportSnapshot restored = transport.GetSnapshot(parts.Hydraulics);
+            Assert.That(restored.Time, Is.EqualTo(before.Time));
+            Assert.That(restored.TotalSuspendedVolume, Is.EqualTo(before.TotalSuspendedVolume));
+            Assert.That(restored.TotalDepositedVolume, Is.EqualTo(before.TotalDepositedVolume));
+            Assert.That(restored.SolidVolumeResidual, Is.Zero.Within(1.0e-12));
+
+            CuttingsTransportStepResult retry = transport.Advance(10.0, parts.Hydraulics, inputs);
+            Assert.That(retry.IsSuccess, Is.True, JoinIssues(retry.Validation));
+            Assert.That(retry.Snapshot.TotalDepositedVolume, Is.EqualTo(first.Snapshot.TotalDepositedVolume));
+            Assert.That(retry.Snapshot.CumulativeOutletVolume, Is.EqualTo(first.Snapshot.CumulativeOutletVolume));
+        }
+
+        [Test]
         public void HighAngleDepositionTransfersSolidWithoutChangingTotalVolume()
         {
             TransportParts parts = CreateParts(System.Math.PI / 2.0, 0.0001);
