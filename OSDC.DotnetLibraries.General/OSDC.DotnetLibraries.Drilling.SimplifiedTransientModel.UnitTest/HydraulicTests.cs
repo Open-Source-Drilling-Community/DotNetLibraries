@@ -752,6 +752,32 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel.UnitTest
         }
 
         [Test]
+        public void UnequalFaceFlowsPreserveUniformTemperature()
+        {
+            SimulationSpecification specification = CreateSpecification(includeHeatTransfer: true);
+            PreparedGrid grid = PreparedGridBuilder.Build(specification).Grid!;
+            HydraulicGeometry geometry = HydraulicGeometryBuilder.Build(specification, grid).Geometry!;
+            var heat = new TransientHeatTransferSystem(specification.HeatTransfer! with
+            {
+                AnnulusToFormationHeatTransferCoefficient = 0.0
+            }, geometry);
+            double[] density = Enumerable.Repeat(1000.0, geometry.Cells.Count).ToArray();
+            double[] area = geometry.Cells.Select(cell => cell.GeometricAnnularArea).ToArray();
+            double[] internalFlow = new double[geometry.Cells.Count + 1];
+            double[] annularFlow = new double[geometry.Cells.Count + 1];
+            internalFlow[0] = 0.01;
+            internalFlow[1] = -0.005;
+            annularFlow[0] = -0.008;
+            annularFlow[1] = 0.002;
+
+            ValidationResult result = heat.Advance(1.0, geometry, density, density, internalFlow, annularFlow, area);
+
+            Assert.That(result.IsValid, Is.True, JoinIssues(result));
+            Assert.That(heat.InternalTemperature, Is.All.EqualTo(300.0));
+            Assert.That(heat.AnnularTemperature, Is.All.EqualTo(300.0));
+        }
+
+        [Test]
         public void SuspendedCuttingsChangeMixtureDensityWithoutChangingMudPvtState()
         {
             SimulationSpecification specification = CreateSpecification(includeCuttings: true);

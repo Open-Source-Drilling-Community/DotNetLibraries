@@ -208,17 +208,15 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
             double bottomInletTemperature)
         {
             int count = temperature.Count;
-            double[] temperatureFlux = new double[count + 1];
-            temperatureFlux[0] = flow[0] * (flow[0] >= 0.0 ? topInletTemperature : temperature[0]);
-            for (int face = 1; face < count; face++)
-            {
-                temperatureFlux[face] = flow[face] * (flow[face] >= 0.0 ? temperature[face - 1] : temperature[face]);
-            }
-            temperatureFlux[count] = flow[count] * (flow[count] >= 0.0 ? temperature[^1] : bottomInletTemperature);
             for (int index = 0; index < count; index++)
             {
-                rate[index] += (temperatureFlux[index] - temperatureFlux[index + 1]) /
-                    (area[index] * geometry.Cells[index].Length);
+                // Temperature is intensive. Hydraulic flow divergence changes the fluid
+                // stored in the cell and must not advect a uniform temperature into a gradient.
+                double leftTemperature = index == 0 ? topInletTemperature : temperature[index - 1];
+                double rightTemperature = index == count - 1 ? bottomInletTemperature : temperature[index + 1];
+                double advection = System.Math.Max(0.0, flow[index]) * (leftTemperature - temperature[index]) +
+                    System.Math.Max(0.0, -flow[index + 1]) * (rightTemperature - temperature[index]);
+                rate[index] += advection / (area[index] * geometry.Cells[index].Length);
             }
         }
 
@@ -277,8 +275,8 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
 
         private static double AdvectionStep(double volume, double leftFlow, double rightFlow)
         {
-            double throughput = System.Math.Max(System.Math.Abs(leftFlow), System.Math.Abs(rightFlow));
-            return throughput > 0.0 ? volume / throughput : double.PositiveInfinity;
+            double inflow = System.Math.Max(0.0, leftFlow) + System.Math.Max(0.0, -rightFlow);
+            return inflow > 0.0 ? volume / inflow : double.PositiveInfinity;
         }
 
         private static double[] RemapField(
