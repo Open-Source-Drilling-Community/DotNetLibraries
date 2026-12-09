@@ -1,0 +1,81 @@
+# OSDC.DotnetLibraries.Drilling.Rheology
+
+Drilling-fluid rheology and frictional pressure losses in pipes and annuli. SI units throughout: shear rate in 1/s, shear stress and yield stress in Pa, viscosity in Pa·s, consistency in Pa·sⁿ, pressure gradient in Pa/m, lengths in m, density in kg/m³, pressure in Pa and temperature in K. All types are immutable or stateless and thread-safe.
+
+The package is shared by `Simulator4nDOF` and NORCE `Models`. It brings together the commonlib `NORCE.RheologicalModel` corrections of December 2026 and the NORCE Models extensions (Reed–Pilehvari roughness, interpolation between fits).
+
+Version `0.x` is a pre-release for review; the API may change before `1.0.0`.
+
+## Contents
+
+### Rheological laws (`IRheologicalLaw`)
+
+| Class | Law | Parameters |
+|---|---|---|
+| `NewtonianLaw` | τ = μ·γ̇ | μ > 0 |
+| `BinghamPlasticLaw` | τ = τy + μp·γ̇ | τy ≥ 0, μp > 0 |
+| `PowerLaw` | τ = K·γ̇ⁿ | K > 0, n > 0 |
+| `HerschelBulkleyLaw` | τ = τy + K·γ̇ⁿ | τy ≥ 0, K > 0, n > 0 |
+| `RobertsonStiffLaw` | τ = A·(γ̇ + C)^B, τy = A·C^B | A > 0, B > 0, C ≥ 0 |
+| `QuemadaLaw` | τ = η∞·γ̇·((1 + x)/(χ + x))², x = (γ̇/γ̇c)^p | η∞ > 0, γ̇c > 0, χ ≥ 0, monotone τ |
+
+Each law gives `ShearStress`, `ShearStressDerivative`, `ApparentViscosity`, `YieldStress`, the inverse `ShearRate`, and the Rabinowitsch–Mooney moments `ShearStressMoment` used by the laminar solutions. τ is odd in γ̇. Constructors reject invalid parameters with `ArgumentOutOfRangeException`; a yield stress below zero by no more than `Numeric.DOUBLE_ACCURACY` (fitting roundoff) is taken as zero.
+
+The Herschel–Bulkley family and Robertson–Stiff have closed-form inverses and moments. Quemada uses a safeguarded Newton inverse and adaptive Gauss–Kronrod moments.
+
+### Fits from the DrillingFluid microservice
+
+`RheologicalFitParameters` mirrors the microservice's `GenericRheologicalModel`. `ToLaw()` turns it into a law and corrects the misleading names: `…ViscosityInfty` is K (μp for Bingham), `…ConsistencyIndex` is the exponent, and Robertson–Stiff's τy, C, B give A = τy/C^B.
+
+**Quemada caution:** the microservice's own Quemada fit and display evaluate η∞·((1 + x)/(χ + x))², without the factor γ̇. Parameters fitted with that expression do not describe the Quemada law here (nor commonlib's). Check such fits before use.
+
+### Laminar flow (`ILaminarFlowCurve`)
+
+The wall shear stress τw as a function of the nominal wall shear rate γ̇N (8v/D in a pipe, 12v/Dh in the narrow slot that represents an annulus, Dh = Do − Di). The relation does not depend on the conduit size, so one curve per law and shape serves every conduit.
+
+- `ExactLaminarFlowCurve`: Rabinowitsch–Mooney, pipe γ̇N = 4·I₂/τw³, slot γ̇N = 3·I₁/τw², exact for every law. n′ = 1/(c·γ̇w/γ̇N − (c − 1)), c = 4 (pipe) or 3 (slot).
+- `TabulatedLaminarFlowCurve`: built once from the exact curve on a logarithmic grid (default 1e-6 to 1e6 1/s, 20 points per decade), monotone cubic Hermite in ln(τw − τy) against ln γ̇N, with power-law tails beyond the grid. For repeated evaluation.
+
+At γ̇N = 0 the wall stress is 0; the limit γ̇N → 0⁺ is τy.
+
+### Friction (`ConduitFriction`)
+
+`ConduitFriction.Evaluate(flowCurve, conduit, density, meanVelocity, roughness)` returns a `ConduitFlow`: pressure gradient, wall shear stress τw = (Dh/4)·dp/ds, regime, Reynolds number, n′ and the laminar gradient. Odd in velocity.
+
+- Reynolds number: Metzner–Reed, Re = 8ρv²/τw (pipe) or 12ρv²/τw (slot), with τw the laminar wall stress, so that laminar flow gives λ = 64/Re or 96/Re.
+- Regime limits: Guillot (1990), ReL = 3250 − 1150n′ and ReT = 4150 − 1150n′.
+- Turbulent: Dodge–Metzner with Reed–Pilehvari roughness, 1/√f = −4·log10(0.27·ε/Dh + 10^(0.1/n′^1.2)·(Re·f^(1 − n′/2))^(−1/n′^0.75)), solved in x = 1/√f by a bracketed Newton iteration. n′ is raised to 0.2, the lower end of the Dodge–Metzner chart. For n′ ≥ 2, beyond the correlation, the laminar gradient is kept.
+- Transition: L + w·max(0, T − L), with L the laminar gradient, T the turbulent gradient (λ at ReT inside the transition) and w = (Re − ReL)/(ReT − ReL). The result is never below the laminar gradient and continuous at both limits.
+- `YieldPressureGradient`: 4τy/Dh, the gradient needed to start a yield-stress fluid from rest. Sticking at zero velocity is left to the caller.
+
+Differences from commonlib: the pipe Reynolds number uses the exact laminar wall stress rather than commonlib's approximate equivalent power-law Kp; the annulus is the same narrow slot.
+
+### Interpolation between fits (`FitConditionInterpolation`)
+
+Fits measured at several pressures and temperatures. Compute the quantity (for example the friction at a given velocity) with each neighbouring fit and interpolate the results, rather than the parameters. Linear in temperature along each measured pressure level, then linear in pressure; bilinear when the fits form a grid. Beyond the measured range each step extends the end segment by at most one spacing and holds the result within ½ to 2 times the nearest end value, constant beyond. The pressure is floored at 0. `FitsUsed` lists the (at most four) fits a point needs.
+
+### Rheogram fits (`RheogramFitting`)
+
+Deterministic least-squares fits to (γ̇, τ) pairs, returning the law and χ²:
+
+- `FitNewtonian`: μ = Στγ̇/Σγ̇².
+- `FitBingham`: least-squares line; τy < 0 gives the Newtonian fit with τy = 0.
+- `FitPowerLaw`: least squares in τ, grid and golden-section search over n in [0.01, 2].
+- `FitHerschelBulkley`: Mullineux's method as commonlib's `FitToFast`; τy < 0 gives the least-squares power law with τy = 0.
+
+No fit returns a negative yield stress. Robertson–Stiff and Quemada fits are planned after 1.0.
+
+## Building and testing
+
+```powershell
+dotnet build .\OSDC.DotnetLibraries.General\OSDC.DotnetLibraries.Drilling.Rheology\OSDC.DotnetLibraries.Drilling.Rheology.csproj
+dotnet test .\OSDC.DotnetLibraries.General\OSDC.DotnetLibraries.Drilling.Rheology.UnitTest\OSDC.DotnetLibraries.Drilling.Rheology.UnitTest.csproj
+```
+
+`OSDC.DotnetLibraries.Drilling.RheologyDebug.csproj` references `General.Common` as a project, for stepping through from a consumer.
+
+Publishing: `.github/workflows/generate-pack-push-rheology.yml`, triggered by a `rheology-v<version>` tag or manually, with NuGet trusted publishing.
+
+## Dependencies
+
+`OSDC.DotnetLibraries.General.Common` (`Numeric`: tolerant comparisons and the undefined-value convention).

@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <Version>0.1.0-alpha</Version>
+    <Title>Drilling-fluid rheology and conduit friction</Title>
+    <Authors>NORCE Norwegian Research Centre</Authors>
+    <Company>NORCE Norwegian Research Centre</Company>
+    <Description>Drilling-fluid rheological laws (Newtonian, Bingham, power law, Herschel-Bulkley, Robertson-Stiff, Quemada), laminar pipe and narrow-slot flow, Metzner-Reed Reynolds numbers, Guillot regime limits, Dodge-Metzner turbulent friction with Reed-Pilehvari roughness, interpolation between fits at several pressures and temperatures, and least-squares rheogram fits. SI units throughout.</Description>
+    <PackageLicenseFile>LICENSE</PackageLicenseFile>
+    <PackageReadmeFile>readme.md</PackageReadmeFile>
+    <PackageTags>drilling;rheology;hydraulics;friction;herschel-bulkley</PackageTags>
+    <GeneratePackageOnBuild>True</GeneratePackageOnBuild>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="OSDC.DotnetLibraries.General.Common" Version="1.1.1" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Update="LICENSE">
+      <Pack>True</Pack>
+      <PackagePath>\</PackagePath>
+    </None>
+    <None Update="readme.md">
+      <Pack>True</Pack>
+      <PackagePath>\</PackagePath>
+    </None>
+  </ItemGroup>
+
+</Project>
