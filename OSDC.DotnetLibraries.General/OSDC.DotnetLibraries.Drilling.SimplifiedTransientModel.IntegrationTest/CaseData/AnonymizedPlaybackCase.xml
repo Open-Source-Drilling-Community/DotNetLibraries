@@ -1,0 +1,141 @@
+<?xml version="1.0" encoding="utf-8"?>
+<SimplifiedTransientCase name="Anonymized 12.25-inch playback case" source="Anonymized field playback and engineering context">
+  <!-- Every numeric engineering value is canonical SI. No source identity or calendar timestamp is retained. -->
+  <Initialization>
+    <BlockPosition>40.94</BlockPosition>
+    <TopOfStringElevation>40.94</TopOfStringElevation>
+    <BitDepth>5</BitDepth>
+    <BottomHoleDepth>1350</BottomHoleDepth>
+  </Initialization>
+  <DefaultBoundaries>
+    <TopAxialVelocity>0</TopAxialVelocity>
+    <TopAngularVelocity>0</TopAngularVelocity>
+    <InletVolumetricFlowRate>0</InletVolumetricFlowRate>
+    <AnnularOutletPressure>101325</AnnularOutletPressure>
+  </DefaultBoundaries>
+  <RigEnvelope floating="true" pipesPerStand="4" nominalStandLength="40.20"
+               observedBlockMinimum="-1.844" observedBlockMaximum="44.491"
+               estimatedBailsAndElevatorLength="2.479"
+               standpipeSensorToTopDriveHydrostaticHeight="24"
+               minimumModeledTopOfStringElevation="0" maximumModeledTopOfStringElevation="48"
+               heaveCompensationStatus="not-telemetered" />
+  <Fluid>
+    <ReferenceDensity>1360</ReferenceDensity>
+    <ReferencePressure>101325</ReferencePressure>
+    <ReferenceTemperature>298.15</ReferenceTemperature>
+    <Pvt a="1508.5" b="-0.5" c="6.8e-7" d="0" e="0" f="0" />
+    <PowerLaw consistency="0.105" flowIndex="0.72" minimumShearRate="0.01" herschelBulkleyYieldStress="5" />
+  </Fluid>
+  <BitRock>
+    <Diameter>0.31115</Diameter>
+    <PressureLossCoefficient>641000</PressureLossCoefficient>
+    <CuttingsDensity>2400</CuttingsDensity>
+    <FormationStrength>50000000</FormationStrength>
+  </BitRock>
+  <!-- The additional MWD/LWD/RSS restriction is unknown in this field case. -->
+  <BhaRestriction playbackPolicy="EstimateFromSpp" />
+  <InitialCuttings suspendedVolumeFraction="0" depositedBedAreaFraction="0" />
+  <FloatValve distanceAboveBit="5" pressureTolerance="100" />
+  <DrillString youngModulus="210000000000" poissonRatio="0.30">
+    <Section start="0" end="1900" od="0.149225" id="0.128143" massPerLength="41.2"
+             toolJointOd="0.18415" toolJointId="0.1016" toolJointLength="0.635"
+             averageJointLength="10.05" hydraulicEccentricity="1" />
+    <Section start="1900" end="2090" od="0.149225" id="0.1016" massPerLength="78"
+             toolJointOd="0.18415" toolJointId="0.1016" toolJointLength="0.635"
+             averageJointLength="10.05" hydraulicEccentricity="1" />
+    <Section start="2090" end="2200" od="0.2032" id="0.071" massPerLength="150" />
+  </DrillString>
+  <Wellbore>
+    <Section start="0" end="1403.85" diameter="0.31361" roughness="1.5e-5" />
+    <Section start="1403.85" end="2200" diameter="0.31115" roughness="3e-4" />
+  </Wellbore>
+  <Trajectory sourceStationCount="anonymized" resampledInterval="100">
+    <Station md="0" inclination="0" azimuth="0" />
+    <Station md="1200" inclination="0.02" azimuth="2.75" />
+    <Station md="1400" inclination="0.10" azimuth="2.75" />
+    <Station md="1600" inclination="0.40" azimuth="2.78" />
+    <Station md="1800" inclination="0.82" azimuth="2.80" />
+    <Station md="2000" inclination="1.20" azimuth="2.82" />
+    <Station md="2140" inclination="1.36" azimuth="2.83" />
+    <Station md="2200" inclination="1.36" azimuth="2.83" />
+  </Trajectory>
+  <TemperatureProfiles source="documented geothermal prior and inlet-temperature prior">
+    <Point md="0" internal="298.15" annular="277.15" />
+    <Point md="500" internal="295.15" annular="290.45" />
+    <Point md="1000" internal="303.15" annular="307.95" />
+    <Point md="1500" internal="316.15" annular="325.45" />
+    <Point md="2000" internal="332.15" annular="342.95" />
+    <Point md="2200" internal="339.15" annular="349.95" />
+  </TemperatureProfiles>
+  <!-- The pressure-port position is not reported within its 4.23 m module. The module midpoint is retained as the representative sensor position, with its full BHA interval preserved as uncertainty. -->
+  <DownholeEcdMeasurement equivalentDensityUnit="kg/m3"
+                          measurementDepthReference="MD" verticalDepthReference="TVDRTE"
+                          minimumDistanceAboveBit="33.63" maximumDistanceAboveBit="37.86"
+                          representativeDistanceAboveBit="35.745" positionBasis="module-midpoint"
+                          pressureReference="absolute" surfacePressureReference="atmospheric"
+                          surfaceAbsolutePressure="101325" gravity="9.80665">
+    <VerticalDepthProfile>
+      <Point md="0" tvdRte="0" />
+      <Point md="1404.5" tvdRte="1404.4" />
+      <Point md="1425.0" tvdRte="1424.9" />
+      <Point md="1450.0" tvdRte="1449.9" />
+      <Point md="1475.0" tvdRte="1474.9" />
+      <Point md="1500.0" tvdRte="1499.9" />
+      <Point md="1525.0" tvdRte="1524.8" />
+      <Point md="1550.0" tvdRte="1549.6" />
+      <Point md="1575.0" tvdRte="1574.1" />
+      <Point md="1600.0" tvdRte="1598.4" />
+      <Point md="1625.0" tvdRte="1622.3" />
+      <Point md="1650.0" tvdRte="1645.9" />
+      <Point md="1675.0" tvdRte="1669.0" />
+      <Point md="1700.0" tvdRte="1691.7" />
+      <Point md="1725.0" tvdRte="1713.7" />
+      <Point md="1750.0" tvdRte="1735.2" />
+      <Point md="1775.0" tvdRte="1755.9" />
+      <Point md="1800.0" tvdRte="1776.0" />
+      <Point md="1825.0" tvdRte="1795.3" />
+      <Point md="1850.0" tvdRte="1813.8" />
+      <Point md="1875.0" tvdRte="1831.4" />
+      <Point md="1900.0" tvdRte="1848.1" />
+      <Point md="1925.0" tvdRte="1863.8" />
+      <Point md="1950.0" tvdRte="1878.6" />
+      <Point md="1975.0" tvdRte="1892.3" />
+      <Point md="2000.0" tvdRte="1905.0" />
+      <Point md="2025.0" tvdRte="1916.6" />
+      <Point md="2050.0" tvdRte="1927.1" />
+      <Point md="2075.0" tvdRte="1936.4" />
+      <Point md="2100.0" tvdRte="1944.6" />
+      <Point md="2120.0" tvdRte="1950.3" />
+      <Point md="2121.0" tvdRte="1950.5" />
+      <Point md="2122.0" tvdRte="1950.8" />
+      <Point md="2123.0" tvdRte="1951.0" />
+      <Point md="2123.5" tvdRte="1951.2" />
+      <Point md="2124.0" tvdRte="1951.3" />
+      <Point md="2125.0" tvdRte="1951.6" />
+      <Point md="2130.0" tvdRte="1952.8" />
+      <Point md="2137.0" tvdRte="1954.5" />
+    </VerticalDepthProfile>
+  </DownholeEcdMeasurement>
+
+  <Assumptions>
+    <Assumption>The case identifier, source timestamps, field, well, operator, and rig identifiers are deliberately absent. Playback time starts at zero.</Assumption>
+    <Assumption>The playback spans RIH, drilling, circulation, and the first POOH interval. Source sentinel values and implausible spikes are stored as missing values, not imputed measurements.</Assumption>
+    <Assumption>The source DEPTH_HOLE channel follows DEPTH_BIT during the initial RIH and is not a physical bottom-hole measurement. The playback therefore starts with the documented accessible top of cement at 1350 mMD and advances bottom-hole depth monotonically only as the source drilled depth exceeds that interface.</Assumption>
+    <Assumption>The 12.25-inch bit has a total flow area of approximately 9.30e-4 m2. The float valve is lumped into the bit boundary while retaining only its short internal pressure difference.</Assumption>
+    <Assumption>The drill string is reduced to long constant-property DP, HWDP, and BHA sections; tool-joint geometry adjusts contact radius, inertia, mass, and pressure loss.</Assumption>
+    <Assumption>The floating rig handles four drill pipes per stand. Inferred in-slips connection cycles have a median block travel of 40.20 m, so the average pipe length is 10.05 m.</Assumption>
+    <Assumption>The measured BLOCKPOS range is -1.844 to 44.491 m and the negative minimum is valid. BLOCKPOS is travelling-equipment position, not an unconditional top-of-string elevation: the top-drive, elevator, and in-slips configurations have different offsets, and the block may move independently while the pipe is in slips.</Assumption>
+    <Assumption>If the bottom of the 0.635 m upper tool joint was approximately at RTE at the -1.844 m BLOCKPOS minimum, the corresponding effective bails-plus-elevator offset is approximately 2.479 m. This is retained as an uncertain contextual estimate and is not imposed as a universal kinematic correction without an engagement-state channel.</Assumption>
+    <Assumption>The reduced pipe-above-RTE geometry remains nonnegative and has a 48 m upper limit, leaving more than 3 m over the observed block maximum. This geometry limit must not be read as a validity bound on measured BLOCKPOS.</Assumption>
+    <Assumption>No heave-compensator state is present in the telemetry. Daily operations confirm compensation while passing the BOP, but do not establish that active heave compensation remained enabled during normal drilling or tripping; its general playback state is therefore unknown.</Assumption>
+    <Assumption>The standpipe and rotary hose are initially empty. The first sustained fill marks them filled for the remainder of playback. Pump-off SPP rises from an approximately 0.9 bar initial baseline to an approximately 4.1 bar post-fill plateau, corresponding to an effective 24 m mud-column head at the reference density. This sensor-line head is kept separate from downhole frictional pressure loss.</Assumption>
+    <Assumption>The annulus starts full, the string starts empty while RIH without pumping, and cuttings concentration and deposited-bed area start at zero. Cuttings PSD is 0.006 m.</Assumption>
+    <Assumption>The six-parameter PVT reference represents a 1.36 specific-gravity oil-based mud. Time-varying inlet density and rheology use the playback priors and the simulator's formulation correction.</Assumption>
+    <Assumption>Inlet temperature is unavailable. A 298.15 K prior is used with uncertainty; the geothermal boundary is 277.15 K at seabed and increases 0.035 K/m below seabed.</Assumption>
+    <Assumption>Formation strength starts at 50 MPa and is held beyond the last station. It is a calibration prior rather than a measurement.</Assumption>
+    <Assumption>The measured MWD ECD channel is retained in kg/m3 without source timestamps or identifiers. The annular pressure module spans 33.63 to 37.86 m above the bit in the documented BHA. Because the exact pressure-port coordinate within that module is unavailable, measurement MD uses the 35.745 m module midpoint and retains the full interval as position uncertainty.</Assumption>
+    <Assumption>Measured ECD pressure is reconstructed at the sensor TVDRTE as 101325 Pa atmospheric pressure plus ECD times 9.80665 m/s2 times TVDRTE. The atmospheric datum is the top of the annulus immediately below the drill floor; MD remains a separate spatial coordinate and is never substituted for TVD in the pressure conversion.</Assumption>
+    <Assumption>Downhole bit torque is not measured. On-bottom torque is estimated by subtracting a robust off-bottom rotating surface-torque tare.</Assumption>
+    <Assumption>No flow-out paddle channel is available. Active-pit and trip-tank changes are retained as contextual measurements; they are not treated as direct flow-out.</Assumption>
+  </Assumptions>
+</SimplifiedTransientCase>

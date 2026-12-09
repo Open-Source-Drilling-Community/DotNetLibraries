@@ -1,0 +1,759 @@
+@page "/manual"
+@rendermode InteractiveServer
+@implements IAsyncDisposable
+@inject EightInchSimulationSession Session
+@inject MetricUnitService Units
+
+<PageTitle>8.5-inch transient drilling integration test</PageTitle>
+
+<main>
+    <header class="hero">
+        <div>
+            <span class="eyebrow">Simplified transient model · Integration harness</span>
+            <h1>Anonymized 8.5-inch drilling simulation</h1>
+            <p>Animated mechanics, hydraulics and cuttings profiles from an anonymized engineering case. Solver contracts remain SI; controls and plots use the OSDC default metric unit system.</p>
+            <a class="page-link" href="/playback">Open auto-calibrated field playback</a>
+            <span class="page-link-separator">·</span>
+            <a class="page-link" href="/">Open the 12¼-in drilling-incident laboratory</a>
+        </div>
+        <div class="phase-card">
+            <span class="phase @(_view.IsHealthy ? "healthy" : "failed")">@_view.Phase</span>
+            <strong>@_view.ProductionTime.ToString("F2") s</strong>
+            <small>production time</small>
+        </div>
+    </header>
+
+    <section class="control-panel">
+        <div class="control">
+            <label for="axial">Top axial velocity</label>
+            <div><input id="axial" type="number" step="0.1" @bind="_axialDisplay" /><span>@Unit(Q.AxialVelocityDrilling)</span></div>
+            <small>Applied: @Units.Format(Q.AxialVelocityDrilling, _view.AppliedTopAxialVelocity, "F3")</small>
+        </div>
+        <div class="control">
+            <label for="angular">Top rotational speed</label>
+            <div><input id="angular" type="number" step="1" @bind="_angularDisplay" /><span>@Unit(Q.AngularVelocityDrilling)</span></div>
+            <small>Applied: @Units.Format(Q.AngularVelocityDrilling, _view.AppliedTopAngularVelocity, "F1")</small>
+        </div>
+        <div class="control">
+            <label for="flow">Inlet flow rate</label>
+            <div><input id="flow" type="number" min="0" step="1" @bind="_flowDisplay" /><span>@Unit(Q.VolumetricFlowrateDrilling)</span></div>
+            <small>Applied: @Units.Format(Q.VolumetricFlowrateDrilling, _view.AppliedInletFlowRate, "F0")</small>
+        </div>
+        <div class="control">
+            <label for="axial-ramp">Axial ramp duration</label>
+            <div><input id="axial-ramp" type="number" min="0" step="0.1" @bind="_axialRampDuration" /><span>s</span></div>
+        </div>
+        <div class="control">
+            <label for="angular-ramp">Rotational ramp duration</label>
+            <div><input id="angular-ramp" type="number" min="0" step="0.1" @bind="_angularRampDuration" /><span>s</span></div>
+        </div>
+        <div class="control">
+            <label for="flow-ramp">Flow ramp duration</label>
+            <div><input id="flow-ramp" type="number" min="0" step="0.1" @bind="_flowRampDuration" /><span>s</span></div>
+        </div>
+        <div class="actions">
+            <button class="primary" @onclick="ApplyControls">Apply controls</button>
+            <button @onclick="ToggleRunningAsync">@(_running ? "Pause" : "Run")</button>
+            <button @onclick="StepAsync" disabled="@_running">Step 0.1 s</button>
+            <button @onclick="ResetAsync">Reset</button>
+        </div>
+    </section>
+
+    <section class="control-panel">
+        <div class="control">
+            <label for="mechanics-mode">Mechanical calculation</label>
+            <select id="mechanics-mode" @bind="_mechanicsMode">
+                @foreach (MechanicalDynamicsMode mode in Enum.GetValues<MechanicalDynamicsMode>())
+                {
+                    <option value="@mode">@mode</option>
+                }
+            </select>
+        </div>
+        <div class="control">
+            <label for="hydraulics-mode">Hydraulic calculation</label>
+            <select id="hydraulics-mode" @bind="_hydraulicsMode">
+                @foreach (HydraulicDynamicsMode mode in Enum.GetValues<HydraulicDynamicsMode>())
+                {
+                    <option value="@mode">@mode</option>
+                }
+            </select>
+        </div>
+        <div class="control">
+            <label for="cuttings-mode">Cuttings calculation</label>
+            <select id="cuttings-mode" @bind="_cuttingsMode">
+                @foreach (CuttingsTransportMode mode in Enum.GetValues<CuttingsTransportMode>())
+                {
+                    <option value="@mode">@mode</option>
+                }
+            </select>
+        </div>
+        <div class="control">
+            <label for="heat-mode">Transient heat transfer</label>
+            <input id="heat-mode" type="checkbox" @bind="_transientHeat" />
+        </div>
+        <div class="control">
+            <label for="annulus-auto-fill">Annulus auto-fill</label>
+            <input id="annulus-auto-fill" type="checkbox" @bind="_annulusAutoFill" />
+            <small>Maintain the annular free surface at RTE using trip-tank make-up</small>
+        </div>
+        <div class="control">
+            <label for="maximum-rop">Maximum ROP</label>
+            <div><input id="maximum-rop" type="number" min="0" step="10" @bind="_maximumRopDisplay" /><span>@Unit(Q.RateOfPenetrationDrilling)</span></div>
+            <small>Numerical safety limit for either bit-rock model</small>
+        </div>
+        <div class="control">
+            <label for="initial-top-elevation">Initial top-of-string elevation</label>
+            <div><input id="initial-top-elevation" type="number" step="1" @bind="_initialTopElevationDisplay" /><span>@Unit(Q.DepthDrilling) above RTE</span></div>
+        </div>
+        <div class="control">
+            <label for="minimum-top-elevation">Minimum top-of-string elevation</label>
+            <div><input id="minimum-top-elevation" type="number" step="1" @bind="_minimumTopElevationDisplay" /><span>@Unit(Q.DepthDrilling) above RTE</span></div>
+        </div>
+        <div class="control">
+            <label for="maximum-top-elevation">Maximum top-of-string elevation</label>
+            <div><input id="maximum-top-elevation" type="number" step="1" @bind="_maximumTopElevationDisplay" /><span>@Unit(Q.DepthDrilling) above RTE</span></div>
+        </div>
+        <div class="control">
+            <label for="stand-length">Stand length</label>
+            <div><input id="stand-length" type="number" min="0" step="1" @bind="_standLengthDisplay" /><span>@Unit(Q.DepthDrilling)</span></div>
+        </div>
+        <div class="control">
+            <label for="untwist-speed">Untwist speed limit</label>
+            <div><input id="untwist-speed" type="number" min="0" step="1" @bind="_untwistSpeedDisplay" /><span>@Unit(Q.AngularVelocityDrilling)</span></div>
+        </div>
+        <div class="control">
+            <label for="zero-torque-threshold">Zero-torque threshold</label>
+            <div><input id="zero-torque-threshold" type="number" min="0" step="10" @bind="_topTorqueThresholdDisplay" /><span>@Unit(Q.TorqueDrilling)</span></div>
+        </div>
+        <div class="control">
+            <label for="zero-rotation-threshold">Zero-rotation threshold</label>
+            <div><input id="zero-rotation-threshold" type="number" min="0" step="0.1" @bind="_rotationalSpeedThresholdDisplay" /><span>@Unit(Q.AngularVelocityDrilling)</span></div>
+        </div>
+        <div class="control">
+            <label for="slip-transfer-speed">Slip-transfer axial speed</label>
+            <div><input id="slip-transfer-speed" type="number" min="0" step="0.001" @bind="_slipTransferSpeedDisplay" /><span>@Unit(Q.AxialVelocityDrilling)</span></div>
+        </div>
+        <div class="control">
+            <label for="slip-load-threshold">Slip load threshold</label>
+            <div><input id="slip-load-threshold" type="number" min="0" step="100" @bind="_slipLoadThresholdDisplay" /><span>@Unit(Q.ForceDrilling)</span></div>
+        </div>
+        <div class="control">
+            <label for="slip-dwell">Stable-load dwell</label>
+            <div><input id="slip-dwell" type="number" min="0" step="0.1" @bind="_slipStabilityDwell" /><span>s</span></div>
+        </div>
+        <div class="actions">
+            <button @onclick="ApplyExecutionOptionsAsync">Apply options and reset</button>
+            <button @onclick="ZeroTorqueAsync" disabled="@(_view.ZeroTorqueActive || _view.SlipState != SlipState.Off)">Zero torque</button>
+            <button @onclick="PutInSlipsAsync" disabled="@(!_view.CanPutInSlips)" title="@PutInSlipsTitle()">Put in slips</button>
+            <button @onclick="ReleaseSlipsAsync" disabled="@(!_view.CanReleaseSlips)">Off slips</button>
+            <button @onclick="AddStandAsync" disabled="@(!_view.CanAddStand)">Add stand</button>
+            <button @onclick="RemoveStandAsync" disabled="@(!_view.CanRemoveStand)">Remove stand</button>
+        </div>
+        @if (!_view.CanPutInSlips)
+        {
+            <div class="interlock"><strong>Put-in-slips interlock:</strong> @_view.PutInSlipsBlockReason</div>
+        }
+    </section>
+
+    @if (!string.IsNullOrWhiteSpace(_configurationMessage))
+    {
+        <div class="status @(_configurationIsError ? "error" : "ok")">@_configurationMessage</div>
+    }
+
+    <div class="status @(_view.IsHealthy ? "ok" : "error")">@_view.StatusMessage</div>
+
+    <section class="metrics">
+        <article><span>Bit depth</span><strong>@Units.Format(Q.DepthDrilling, _view.BitDepth, "F2")</strong></article>
+        <article><span>Clearance</span><strong>@Units.Format(Q.DepthDrilling, _view.BottomHoleDepth - _view.BitDepth, "F3")</strong></article>
+        <article><span>Top of string above RTE</span><strong>@Units.Format(Q.DepthDrilling, _view.TopOfStringElevation, "F2")</strong></article>
+        <article><span>Top travel limit</span><strong>@_view.TopOfStringLimit</strong></article>
+        <article><span>Connected stands</span><strong>@_view.ConnectedStandCount</strong></article>
+        <article><span>Slips</span><strong>@_view.SlipState</strong></article>
+        <article><span>Slip-transfer support</span><strong>@(_view.SlipTransferUsesTopDrive ? "top drive" : "elevator")</strong></article>
+        <article><span>Slip reaction</span><strong>@Units.Format(Q.ForceDrilling, _view.SlipForce, "F0")</strong></article>
+        <article><span>Top torque zero</span><strong>@(_view.TorqueIsZero ? "yes" : _view.ZeroTorqueActive ? "untwisting" : "no")</strong></article>
+        <article><span>Current top torque</span><strong>@Units.Format(Q.TorqueDrilling, _view.CurrentTopTorque, "F1")</strong></article>
+        <article><span>Maximum internal rotation (diagnostic)</span><strong>@Units.Format(Q.AngularVelocityDrilling, _view.MaximumResidualAngularVelocity, "F2")</strong></article>
+        <article><span>Solver time</span><strong>@_view.SolverTime.ToString("F2") s</strong></article>
+        <article><span>Hydraulic cells</span><strong>@_view.HydraulicDepth.Count</strong></article>
+        <article><span>Mechanics</span><strong>@_view.ExecutionPlan.Mechanics</strong></article>
+        <article><span>Hydraulics</span><strong>@_view.ExecutionPlan.Hydraulics</strong></article>
+        <article><span>Cuttings</span><strong>@_view.ExecutionPlan.Cuttings</strong></article>
+        <article><span>Heat transfer</span><strong>@_view.ExecutionPlan.HeatTransfer</strong></article>
+        <article><span>Float valve</span><strong>@(_view.FloatValveOpen is null ? "not configured" : _view.FloatValveOpen.Value ? "open" : "closed")</strong></article>
+        <article><span>Float Δp below−above (nozzle excluded)</span><strong>@(double.IsFinite(_view.FloatValvePressureDifference) ? Units.Format(Q.PressureDrilling, _view.FloatValvePressureDifference, "F2") : "—")</strong></article>
+        <article><span>Internal liquid level relative to RTE</span><strong>@Units.Format(Q.DepthDrilling, _view.InternalLiquidLevelDepth, "F2")</strong></article>
+        <article><span>Annular liquid level relative to RTE</span><strong>@Units.Format(Q.DepthDrilling, _view.AnnularLiquidLevelDepth, "F2")</strong></article>
+        <article><span>Annulus auto-fill</span><strong>@(_view.AnnulusAutoFill ? "enabled" : "disabled")</strong></article>
+        <article><span>Trip-tank make-up</span><strong>@Units.Format(Q.VolumeDrilling, _view.CumulativeAnnularAutoFillVolume, "F3")</strong></article>
+    </section>
+
+    <div class="section-heading">
+        <h2>Animated distributed profiles</h2>
+        <button class="compact" title="Forget earlier profile extrema and scale from the current profiles" @onclick="ResetProfileScales">
+            Reset profile X scales
+        </button>
+    </div>
+    <section class="chart-grid">
+        <LineChart Title="Internal and annular pressure" XAxisLabel='@Axis("Pressure", Q.PressureDrilling)' YAxisLabel='@Axis("Measured depth", Q.DepthDrilling)'
+                   Series="@PressureProfiles()" DepthIncreasesDownward="true" AccumulateXAxisRange="true" XAxisResetVersion="@_profileScaleVersion" />
+        <LineChart Title="Internal, drill-string and annular temperature" XAxisLabel='@Axis("Temperature", Q.TemperatureDrilling)' YAxisLabel='@Axis("Measured depth", Q.DepthDrilling)'
+                   Series="@TemperatureProfiles()" DepthIncreasesDownward="true" AccumulateXAxisRange="true" XAxisResetVersion="@_profileScaleVersion" />
+        @if (_view.SubBitDepth.Count > 0)
+        {
+            <LineChart Title="Sub-bit gel strength" XAxisLabel='@Axis("Gel strength", Q.PressureDrilling)' YAxisLabel='@Axis("Measured depth", Q.DepthDrilling)'
+                       Series="@SubBitGelProfiles()" DepthIncreasesDownward="true" AccumulateXAxisRange="true" XAxisResetVersion="@_profileScaleVersion" />
+        }
+        <LineChart Title="Axial string velocity" XAxisLabel='@Axis("Axial velocity", Q.AxialVelocityDrilling)' YAxisLabel='@Axis("Material coordinate", Q.DepthDrilling)'
+                   Series="@AxialProfiles()" DepthIncreasesDownward="true" AccumulateXAxisRange="true" XAxisResetVersion="@_profileScaleVersion" />
+        <LineChart Title="Rotational string velocity" XAxisLabel='@Axis("Angular velocity", Q.AngularVelocityDrilling)' YAxisLabel='@Axis("Material coordinate", Q.DepthDrilling)'
+                   Series="@AngularProfiles()" DepthIncreasesDownward="true" AccumulateXAxisRange="true" XAxisResetVersion="@_profileScaleVersion" />
+        <LineChart Title="Suspended cuttings" XAxisLabel="Suspended volume (%)" YAxisLabel='@Axis("Measured depth", Q.DepthDrilling)'
+                   Series="@CuttingsProfiles()" DepthIncreasesDownward="true" AccumulateXAxisRange="true" XAxisResetVersion="@_profileScaleVersion" />
+        <LineChart Title="Deposited cuttings bed" XAxisLabel='@Axis("Cross-sectional area", Q.AreaDrilling)' YAxisLabel='@Axis("Measured depth", Q.DepthDrilling)'
+                   Series="@BedProfiles()" DepthIncreasesDownward="true" AccumulateXAxisRange="true" XAxisResetVersion="@_profileScaleVersion" />
+    </section>
+
+    <div class="section-heading">
+        <h2>Top and bottom boundary history</h2>
+        <button class="compact" title="Forget earlier log extrema and scale from the retained histories" @onclick="ResetLogScales">
+            Reset log Y scales
+        </button>
+    </div>
+    @if (_view.BoundaryHistory.Count < 2)
+    {
+        <div class="empty-state">Boundary logs begin when warm-up reaches permanent regime and production time resets to zero.</div>
+    }
+    else
+    {
+        <section class="chart-grid">
+            <LineChart Title="Boundary pressures" XAxisLabel="Production time (s)" YAxisLabel='@Axis("Pressure", Q.PressureDrilling)'
+                       Series="@PressureHistory()" AccumulateYAxisRange="true" YAxisResetVersion="@_logScaleVersion" />
+            <LineChart Title="Boundary temperatures" XAxisLabel="Production time (s)" YAxisLabel='@Axis("Temperature", Q.TemperatureDrilling)'
+                       Series="@TemperatureHistory()" AccumulateYAxisRange="true" YAxisResetVersion="@_logScaleVersion" />
+            <LineChart Title="Axial boundary loads" XAxisLabel="Production time (s)" YAxisLabel='@Axis("Force", Q.ForceDrilling)'
+                       Series="@ForceHistory()" AccumulateYAxisRange="true" YAxisResetVersion="@_logScaleVersion" />
+            <LineChart Title="Torsional boundary loads" XAxisLabel="Production time (s)" YAxisLabel='@Axis("Torque", Q.TorqueDrilling)'
+                       Series="@TorqueHistory()" AccumulateYAxisRange="true" YAxisResetVersion="@_logScaleVersion" />
+            <LineChart Title="Inlet and outlet flow" XAxisLabel="Production time (s)" YAxisLabel='@Axis("Flow rate", Q.VolumetricFlowrateDrilling)'
+                       Series="@FlowHistory()" AccumulateYAxisRange="true" YAxisResetVersion="@_logScaleVersion" />
+            <LineChart Title="Axial boundary speeds" XAxisLabel="Production time (s)" YAxisLabel='@Axis("Axial velocity (+ downward)", Q.AxialVelocityDrilling)'
+                       Series="@AxialVelocityHistory()" AccumulateYAxisRange="true" YAxisResetVersion="@_logScaleVersion" ShowZeroYReference="true" />
+            <LineChart Title="Rate of penetration" XAxisLabel="Production time (s)" YAxisLabel='@Axis("ROP", Q.RateOfPenetrationDrilling)'
+                       Series="@RateOfPenetrationHistory()" AccumulateYAxisRange="true" YAxisResetVersion="@_logScaleVersion" NonnegativeYAxis="true" />
+            <LineChart Title="Top-of-string elevation above RTE" XAxisLabel="Production time (s)" YAxisLabel='@Axis("Elevation", Q.DepthDrilling)'
+                       Series="@TopOfStringElevationHistory()" AccumulateYAxisRange="true" YAxisResetVersion="@_logScaleVersion"
+                       FixedYMinimum="@Units.FromSi(Q.DepthDrilling, _view.MinimumTopOfStringElevation)"
+                       FixedYMaximum="@Units.FromSi(Q.DepthDrilling, _view.MaximumTopOfStringElevation)" />
+            <LineChart Title="Liquid levels relative to RTE" XAxisLabel="Production time (s)" YAxisLabel='@Axis("Depth (+ below RTE)", Q.DepthDrilling)'
+                       Series="@LiquidLevelHistory()" AccumulateYAxisRange="true" YAxisResetVersion="@_logScaleVersion" ShowZeroYReference="true" />
+            <LineChart Title="Rotational boundary speeds" XAxisLabel="Production time (s)" YAxisLabel='@Axis("Angular velocity", Q.AngularVelocityDrilling)'
+                       Series="@AngularVelocityHistory()" AccumulateYAxisRange="true" YAxisResetVersion="@_logScaleVersion" ShowZeroYReference="true" />
+        </section>
+    }
+
+    <section class="case-notes">
+        <div>
+            <span class="eyebrow">Extracted case</span>
+            <h2>@_view.Case.Name</h2>
+            <p>Source: @_view.Case.SourceFile. The integration package contains only anonymized engineering quantities consumed by the reduced model.</p>
+        </div>
+        <details>
+            <summary>Fallbacks and reduction assumptions</summary>
+            <ul>
+                @foreach (string assumption in _view.Case.Assumptions)
+                {
+                    <li>@assumption</li>
+                }
+            </ul>
+        </details>
+    </section>
+</main>
+
+@code {
+    private static class Q
+    {
+        public const DrillingPhysicalQuantity.QuantityEnum DepthDrilling = DrillingPhysicalQuantity.QuantityEnum.DepthDrilling;
+        public const DrillingPhysicalQuantity.QuantityEnum AxialVelocityDrilling = DrillingPhysicalQuantity.QuantityEnum.AxialVelocityDrilling;
+        public const DrillingPhysicalQuantity.QuantityEnum AngularVelocityDrilling = DrillingPhysicalQuantity.QuantityEnum.AngularVelocityDrilling;
+        public const DrillingPhysicalQuantity.QuantityEnum VolumetricFlowrateDrilling = DrillingPhysicalQuantity.QuantityEnum.VolumetricFlowrateDrilling;
+        public const DrillingPhysicalQuantity.QuantityEnum PressureDrilling = DrillingPhysicalQuantity.QuantityEnum.PressureDrilling;
+        public const DrillingPhysicalQuantity.QuantityEnum ForceDrilling = DrillingPhysicalQuantity.QuantityEnum.ForceDrilling;
+        public const DrillingPhysicalQuantity.QuantityEnum TorqueDrilling = DrillingPhysicalQuantity.QuantityEnum.TorqueDrilling;
+        public const DrillingPhysicalQuantity.QuantityEnum AreaDrilling = DrillingPhysicalQuantity.QuantityEnum.AreaDrilling;
+        public const DrillingPhysicalQuantity.QuantityEnum VolumeDrilling = DrillingPhysicalQuantity.QuantityEnum.VolumeDrilling;
+        public const DrillingPhysicalQuantity.QuantityEnum TemperatureDrilling = DrillingPhysicalQuantity.QuantityEnum.TemperatureDrilling;
+        public const DrillingPhysicalQuantity.QuantityEnum RateOfPenetrationDrilling = DrillingPhysicalQuantity.QuantityEnum.RateOfPenetrationDrilling;
+    }
+
+    private SimulationView _view = default!;
+    private double _axialDisplay;
+    private double _angularDisplay;
+    private double _flowDisplay;
+    private double _axialRampDuration = 2.0;
+    private double _angularRampDuration = 5.0;
+    private double _flowRampDuration = 10.0;
+    private bool _running;
+    private CancellationTokenSource? _runCancellation;
+    private Task? _runTask;
+    private int _profileScaleVersion;
+    private int _logScaleVersion;
+    private MechanicalDynamicsMode _mechanicsMode;
+    private HydraulicDynamicsMode _hydraulicsMode;
+    private CuttingsTransportMode _cuttingsMode;
+    private bool _transientHeat;
+    private bool _annulusAutoFill;
+    private double _maximumRopDisplay;
+    private double _initialTopElevationDisplay;
+    private double _minimumTopElevationDisplay;
+    private double _maximumTopElevationDisplay;
+    private double _standLengthDisplay;
+    private double _untwistSpeedDisplay;
+    private double _topTorqueThresholdDisplay;
+    private double _rotationalSpeedThresholdDisplay;
+    private double _slipTransferSpeedDisplay;
+    private double _slipLoadThresholdDisplay;
+    private double _slipStabilityDwell;
+    private string? _configurationMessage;
+    private bool _configurationIsError;
+
+    protected override void OnInitialized()
+    {
+        RefreshView(syncControls: true);
+    }
+
+    private string Unit(DrillingPhysicalQuantity.QuantityEnum quantity) => Units.Unit(quantity);
+    private string Axis(string name, DrillingPhysicalQuantity.QuantityEnum quantity) => $"{name} ({Unit(quantity)})";
+    private string PutInSlipsTitle() => _view.CanPutInSlips
+        ? "Transfer the string weight to the slips"
+        : _view.PutInSlipsBlockReason;
+
+    private void ApplyControls()
+    {
+        Session.SetControls(
+            Units.ToSi(Q.AxialVelocityDrilling, _axialDisplay),
+            Units.ToSi(Q.AngularVelocityDrilling, _angularDisplay),
+            Units.ToSi(Q.VolumetricFlowrateDrilling, _flowDisplay),
+            new BoundaryRampDurations(
+                _axialRampDuration,
+                _angularRampDuration,
+                _flowRampDuration));
+        Session.SetAnnulusAutoFill(_annulusAutoFill);
+        RefreshView();
+    }
+
+    private async Task ToggleRunningAsync()
+    {
+        if (_running)
+        {
+            StopLoop();
+            return;
+        }
+        ApplyControls();
+        StartLoop();
+        await Task.CompletedTask;
+    }
+
+    private void StartLoop()
+    {
+        if (_running)
+        {
+            return;
+        }
+        _running = true;
+        CancellationTokenSource cancellation = new();
+        _runCancellation = cancellation;
+        _runTask = RunLoopAsync(cancellation);
+    }
+
+    private async Task RunLoopAsync(CancellationTokenSource cancellation)
+    {
+        CancellationToken cancellationToken = cancellation.Token;
+        try
+        {
+            const double simulationBatchDuration = 0.50;
+            TimeSpan displayRefreshInterval = TimeSpan.FromMilliseconds(500);
+            Stopwatch refreshWatch = Stopwatch.StartNew();
+            while (!cancellationToken.IsCancellationRequested)
+            {
+                await Task.Run(
+                    () => Session.AdvanceBatch(simulationBatchDuration), cancellationToken);
+                if (!Session.IsHealthy || refreshWatch.Elapsed >= displayRefreshInterval)
+                {
+                    bool healthy = true;
+                    await InvokeAsync(() =>
+                    {
+                        RefreshView();
+                        healthy = _view.IsHealthy;
+                        StateHasChanged();
+                    });
+                    refreshWatch.Restart();
+                    if (!healthy)
+                    {
+                        break;
+                    }
+                }
+                await Task.Yield();
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception exception)
+        {
+            Session.ReportExecutionFailure(exception);
+            await InvokeAsync(() =>
+            {
+                RefreshView();
+                _configurationIsError = true;
+                _configurationMessage = _view.StatusMessage;
+                StateHasChanged();
+            });
+        }
+        finally
+        {
+            if (ReferenceEquals(_runCancellation, cancellation))
+            {
+                await InvokeAsync(() =>
+                {
+                    _runCancellation = null;
+                    _runTask = null;
+                    _running = false;
+                    StateHasChanged();
+                });
+            }
+            cancellation.Dispose();
+        }
+    }
+
+    private async Task StepAsync()
+    {
+        ApplyControls();
+        await Task.Run(() => Session.AdvanceBatch(0.10));
+        RefreshView();
+    }
+
+    private async Task ResetAsync()
+    {
+        StopLoop();
+        await Task.Run(Session.Reset);
+        _profileScaleVersion++;
+        _logScaleVersion++;
+        RefreshView(syncControls: true);
+    }
+
+    private async Task ApplyExecutionOptionsAsync()
+    {
+        StopLoop();
+        Session.SetAnnulusAutoFill(_annulusAutoFill);
+        ValidationResult result = await Task.Run(() => Session.ReconfigureExecution(
+            _mechanicsMode,
+            _hydraulicsMode,
+            _cuttingsMode,
+            _transientHeat,
+            Units.ToSi(Q.RateOfPenetrationDrilling, _maximumRopDisplay),
+            Units.ToSi(Q.DepthDrilling, _initialTopElevationDisplay),
+            Units.ToSi(Q.DepthDrilling, _minimumTopElevationDisplay),
+            Units.ToSi(Q.DepthDrilling, _maximumTopElevationDisplay),
+            Units.ToSi(Q.DepthDrilling, _standLengthDisplay),
+            Units.ToSi(Q.AngularVelocityDrilling, _untwistSpeedDisplay),
+            Units.ToSi(Q.TorqueDrilling, _topTorqueThresholdDisplay),
+            Units.ToSi(Q.AngularVelocityDrilling, _rotationalSpeedThresholdDisplay),
+            Units.ToSi(Q.AxialVelocityDrilling, _slipTransferSpeedDisplay),
+            Units.ToSi(Q.ForceDrilling, _slipLoadThresholdDisplay),
+            _slipStabilityDwell));
+        _configurationIsError = !result.IsValid;
+        _configurationMessage = result.Issues.Count == 0
+            ? "Simulation options applied; simulation reset to its initial off-bottom state."
+            : string.Join(" ", result.Issues.Select(issue => $"{issue.Code}: {issue.Message}"));
+        if (result.IsValid)
+        {
+            _profileScaleVersion++;
+            _logScaleVersion++;
+            RefreshView(syncControls: true);
+        }
+    }
+
+    private async Task AddStandAsync()
+    {
+        StopLoop();
+        ValidationResult result = await Task.Run(Session.AddStand);
+        ShowStandResult(result, "Stand added without resetting production state.");
+    }
+
+    private async Task RemoveStandAsync()
+    {
+        StopLoop();
+        ValidationResult result = await Task.Run(Session.RemoveStand);
+        ShowStandResult(result, "Stand removed without resetting production state.");
+    }
+
+    private async Task ZeroTorqueAsync()
+    {
+        ValidationResult result = await Task.Run(Session.StartZeroTorque);
+        StartAutomaticCommand(result, "Automatic untwisting started.");
+    }
+
+    private async Task PutInSlipsAsync()
+    {
+        ValidationResult result = await Task.Run(Session.PutInSlips);
+        StartAutomaticCommand(result, "Slips closed; transferring string weight from the hook.");
+    }
+
+    private async Task ReleaseSlipsAsync()
+    {
+        ValidationResult result = await Task.Run(Session.ReleaseSlips);
+        StartAutomaticCommand(result, "Picking up string weight before opening the slips.");
+    }
+
+    private void StartAutomaticCommand(ValidationResult result, string successMessage)
+    {
+        _configurationIsError = !result.IsValid;
+        _configurationMessage = result.IsValid
+            ? successMessage
+            : string.Join(" ", result.Issues.Select(issue => $"{issue.Code}: {issue.Message}"));
+        RefreshView();
+        if (result.IsValid)
+        {
+            StartLoop();
+        }
+    }
+
+    private void ShowStandResult(ValidationResult result, string successMessage)
+    {
+        _configurationIsError = !result.IsValid;
+        _configurationMessage = result.IsValid
+            ? successMessage
+            : string.Join(" ", result.Issues.Select(issue => $"{issue.Code}: {issue.Message}"));
+        RefreshView();
+    }
+
+    private void ResetProfileScales()
+    {
+        _profileScaleVersion++;
+    }
+
+    private void ResetLogScales()
+    {
+        _logScaleVersion++;
+    }
+
+    private void StopLoop()
+    {
+        CancellationTokenSource? cancellation = _runCancellation;
+        _runCancellation = null;
+        _runTask = null;
+        _running = false;
+        cancellation?.Cancel();
+    }
+
+    private void RefreshView(bool syncControls = false)
+    {
+        _view = Session.GetView();
+        if (syncControls)
+        {
+            _axialDisplay = Units.FromSi(Q.AxialVelocityDrilling, _view.TopAxialVelocity);
+            _angularDisplay = Units.FromSi(Q.AngularVelocityDrilling, _view.TopAngularVelocity);
+            _flowDisplay = Units.FromSi(Q.VolumetricFlowrateDrilling, _view.InletFlowRate);
+            _mechanicsMode = _view.ExecutionPlan.Mechanics;
+            _hydraulicsMode = _view.ExecutionPlan.Hydraulics;
+            _cuttingsMode = _view.ExecutionPlan.Cuttings;
+            _transientHeat = _view.ExecutionPlan.HeatTransfer == HeatTransferExecutionMode.Transient;
+            _annulusAutoFill = _view.AnnulusAutoFill;
+            _maximumRopDisplay = Units.FromSi(Q.RateOfPenetrationDrilling, _view.MaximumRateOfPenetration);
+            _initialTopElevationDisplay = Units.FromSi(Q.DepthDrilling, _view.InitialTopOfStringElevation);
+            _minimumTopElevationDisplay = Units.FromSi(Q.DepthDrilling, _view.MinimumTopOfStringElevation);
+            _maximumTopElevationDisplay = Units.FromSi(Q.DepthDrilling, _view.MaximumTopOfStringElevation);
+            _standLengthDisplay = Units.FromSi(Q.DepthDrilling, _view.StandLength);
+            _untwistSpeedDisplay = Units.FromSi(Q.AngularVelocityDrilling, _view.UntwistSpeedLimit);
+            _topTorqueThresholdDisplay = Units.FromSi(Q.TorqueDrilling, _view.TopTorqueThreshold);
+            _rotationalSpeedThresholdDisplay = Units.FromSi(Q.AngularVelocityDrilling, _view.RotationalSpeedThreshold);
+            _slipTransferSpeedDisplay = Units.FromSi(Q.AxialVelocityDrilling, _view.SlipTransferAxialSpeed);
+            _slipLoadThresholdDisplay = Units.FromSi(Q.ForceDrilling, _view.SlipLoadThreshold);
+            _slipStabilityDwell = _view.SlipStabilityDwell;
+        }
+    }
+
+    private IReadOnlyList<ChartSeries> PressureProfiles()
+    {
+        List<ChartSeries> result =
+        [
+            Series("Internal", "#3b82f6", Convert(Q.PressureDrilling, _view.InternalPressure), Convert(Q.DepthDrilling, _view.HydraulicDepth)),
+            Series("Annular", "#f59e0b", Convert(Q.PressureDrilling, _view.AnnularPressure), Convert(Q.DepthDrilling, _view.HydraulicDepth))
+        ];
+        if (_view.SubBitDepth.Count > 0)
+        {
+            result.Add(Series("Below bit", "#ef4444", Convert(Q.PressureDrilling, _view.SubBitPressure), Convert(Q.DepthDrilling, _view.SubBitDepth)));
+        }
+        return result;
+    }
+
+    private IReadOnlyList<ChartSeries> SubBitGelProfiles() =>
+    [Series("Gel strength", "#14b8a6", Convert(Q.PressureDrilling, _view.SubBitGelStrength), Convert(Q.DepthDrilling, _view.SubBitDepth))];
+
+    private IReadOnlyList<ChartSeries> TemperatureProfiles()
+    {
+        double[] depth = Convert(Q.DepthDrilling, _view.HydraulicDepth);
+        List<ChartSeries> result =
+        [
+            Series("Inside string", "#ef4444", Convert(Q.TemperatureDrilling, _view.InternalTemperature), depth),
+            Series("Annulus", "#3b82f6", Convert(Q.TemperatureDrilling, _view.AnnularTemperature), depth)
+        ];
+        if (_view.PipeTemperature.Count == _view.HydraulicDepth.Count)
+        {
+            result.Insert(1, Series("Drill string", "#94a3b8", Convert(Q.TemperatureDrilling, _view.PipeTemperature), depth));
+        }
+        return result;
+    }
+
+    private IReadOnlyList<ChartSeries> AxialProfiles() =>
+    [Series("Axial", "#22c55e", Convert(Q.AxialVelocityDrilling, _view.AxialVelocity), Convert(Q.DepthDrilling, _view.MechanicalDepth))];
+
+    private IReadOnlyList<ChartSeries> AngularProfiles() =>
+    [Series("Rotational", "#a855f7", Convert(Q.AngularVelocityDrilling, _view.AngularVelocity), Convert(Q.DepthDrilling, _view.MechanicalDepth))];
+
+    private IReadOnlyList<ChartSeries> CuttingsProfiles() =>
+    [Series("Suspended", "#ef4444", _view.SuspendedCuttings.Select(value => 100.0 * value).ToArray(), Convert(Q.DepthDrilling, _view.HydraulicDepth))];
+
+    private IReadOnlyList<ChartSeries> BedProfiles() =>
+    [Series("Bed", "#f97316", Convert(Q.AreaDrilling, _view.DepositedBedArea), Convert(Q.DepthDrilling, _view.HydraulicDepth))];
+
+    private IReadOnlyList<ChartSeries> PressureHistory()
+    {
+        double[] time = History(sample => sample.Time);
+        List<ChartSeries> result =
+        [
+            Series("Inlet", "#3b82f6", time, Convert(Q.PressureDrilling, History(sample => sample.InletPressure))),
+            Series("Inside above bit", "#22c55e", time, Convert(Q.PressureDrilling, History(sample => sample.InternalBitPressure))),
+            Series("Annulus above bit", "#f59e0b", time, Convert(Q.PressureDrilling, History(sample => sample.AnnularBitPressure))),
+            Series("Outlet", "#94a3b8", time, Convert(Q.PressureDrilling, History(sample => sample.AnnularOutletPressure)))
+        ];
+        if (_view.BoundaryHistory.Any(sample => double.IsFinite(sample.PressureBelowBit)))
+        {
+            result.Add(Series("Below bit", "#ef4444", time, Convert(Q.PressureDrilling, History(sample => sample.PressureBelowBit))));
+            result.Add(Series("Bottom hole", "#14b8a6", time, Convert(Q.PressureDrilling, History(sample => sample.BottomHolePressure))));
+        }
+        return result;
+    }
+
+    private IReadOnlyList<ChartSeries> ForceHistory()
+    {
+        double[] time = History(sample => sample.Time);
+        return
+        [
+            Series("Top force", "#3b82f6", time, Convert(Q.ForceDrilling, History(sample => sample.TopForce))),
+            Series("Bottom force", "#22c55e", time, Convert(Q.ForceDrilling, History(sample => sample.BottomForce))),
+            Series("Slips", "#f59e0b", time, Convert(Q.ForceDrilling, History(sample => sample.SlipForce))),
+            Series("WOB", "#ef4444", time, Convert(Q.ForceDrilling, History(sample => sample.WeightOnBit)))
+        ];
+    }
+
+    private IReadOnlyList<ChartSeries> TemperatureHistory()
+    {
+        double[] time = History(sample => sample.Time);
+        return
+        [
+            Series("Inlet", "#ef4444", time, Convert(Q.TemperatureDrilling, History(sample => sample.InletTemperature))),
+            Series("Outlet", "#3b82f6", time, Convert(Q.TemperatureDrilling, History(sample => sample.OutletTemperature))),
+            Series("Inside above bit", "#22c55e", time, Convert(Q.TemperatureDrilling, History(sample => sample.InternalBitTemperature))),
+            Series("Annulus above bit", "#f59e0b", time, Convert(Q.TemperatureDrilling, History(sample => sample.AnnularBitTemperature)))
+        ];
+    }
+
+    private IReadOnlyList<ChartSeries> TorqueHistory()
+    {
+        double[] time = History(sample => sample.Time);
+        return
+        [
+            Series("Top torque", "#a855f7", time, Convert(Q.TorqueDrilling, History(sample => sample.TopTorque))),
+            Series("Bottom torque", "#3b82f6", time, Convert(Q.TorqueDrilling, History(sample => sample.BottomTorque))),
+            Series("TOB", "#ef4444", time, Convert(Q.TorqueDrilling, History(sample => sample.TorqueOnBit)))
+        ];
+    }
+
+    private IReadOnlyList<ChartSeries> FlowHistory()
+    {
+        double[] time = History(sample => sample.Time);
+        return
+        [
+            Series("Inlet", "#22c55e", time, Convert(Q.VolumetricFlowrateDrilling, History(sample => sample.InletFlow))),
+            Series("Outlet", "#f59e0b", time, Convert(Q.VolumetricFlowrateDrilling, History(sample => sample.OutletFlow)))
+        ];
+    }
+
+    private IReadOnlyList<ChartSeries> AxialVelocityHistory()
+    {
+        double[] time = History(sample => sample.Time);
+        return
+        [
+            Series("Top", "#22c55e", time, Convert(Q.AxialVelocityDrilling, History(sample => sample.TopAxialVelocity))),
+            Series("Bit", "#3b82f6", time, Convert(Q.AxialVelocityDrilling, History(sample => sample.BitAxialVelocity)))
+        ];
+    }
+
+    private IReadOnlyList<ChartSeries> RateOfPenetrationHistory()
+    {
+        double[] time = History(sample => sample.Time);
+        return
+        [
+            Series("ROP", "#f59e0b", time,
+                Convert(Q.RateOfPenetrationDrilling, History(sample => sample.RateOfPenetration)))
+        ];
+    }
+
+    private IReadOnlyList<ChartSeries> TopOfStringElevationHistory()
+    {
+        double[] time = History(sample => sample.Time);
+        return new[]
+        {
+            Series("Top of string", "#14b8a6", time,
+                Convert(Q.DepthDrilling, History(sample => sample.TopOfStringElevation)))
+        };
+    }
+
+    private IReadOnlyList<ChartSeries> LiquidLevelHistory()
+    {
+        double[] time = History(sample => sample.Time);
+        return
+        [
+            Series("Inside string", "#3b82f6", time,
+                Convert(Q.DepthDrilling, History(sample => sample.InternalLiquidLevelDepth))),
+            Series("Annulus", "#f59e0b", time,
+                Convert(Q.DepthDrilling, History(sample => sample.AnnularLiquidLevelDepth)))
+        ];
+    }
+
+    private IReadOnlyList<ChartSeries> AngularVelocityHistory()
+    {
+        double[] time = History(sample => sample.Time);
+        return
+        [
+            Series("Top", "#a855f7", time, Convert(Q.AngularVelocityDrilling, History(sample => sample.TopAngularVelocity))),
+            Series("Bit", "#f59e0b", time, Convert(Q.AngularVelocityDrilling, History(sample => sample.BitAngularVelocity)))
+        ];
+    }
+
+    private double[] Convert(DrillingPhysicalQuantity.QuantityEnum quantity, IEnumerable<double> values) =>
+        values.Select(value => Units.FromSi(quantity, value)).ToArray();
+
+    private double[] History(Func<BoundarySample, double> selector) => _view.BoundaryHistory.Select(selector).ToArray();
+
+    private static ChartSeries Series(string name, string color, IReadOnlyList<double> x, IReadOnlyList<double> y) =>
+        new(name, color, x, y);
+
+    public async ValueTask DisposeAsync()
+    {
+        Task? runTask = _runTask;
+        StopLoop();
+        if (runTask is not null)
+        {
+            try
+            {
+                await runTask;
+            }
+            catch (OperationCanceledException)
+            {
+            }
+        }
+    }
+}

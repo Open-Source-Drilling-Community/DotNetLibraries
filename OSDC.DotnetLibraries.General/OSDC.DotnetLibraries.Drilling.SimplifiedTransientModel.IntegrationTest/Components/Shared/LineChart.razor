@@ -1,0 +1,211 @@
+<div class="chart-shell">
+    <div class="chart-heading">
+        <div>
+            <h3>@Title</h3>
+            <span>@XAxisLabel versus @YAxisLabel</span>
+        </div>
+        <div class="legend">
+            @foreach (ChartSeries series in Series)
+            {
+                <span><i style="background:@series.Color"></i>@series.Name</span>
+            }
+        </div>
+    </div>
+    <svg class="chart" viewBox="0 0 760 330" role="img" aria-label="@Title">
+        <rect x="62" y="18" width="672" height="266" class="plot-background" />
+        @foreach (double xValue in AxisTicks(XMinimum, XMaximum))
+        {
+            double x = 62.0 + 672.0 * (xValue - XMinimum) / (XMaximum - XMinimum);
+            string xAnchor = xValue == XMinimum ? "start" : xValue == XMaximum ? "end" : "middle";
+            <g>
+                <line x1="@x" y1="18" x2="@x" y2="284" class="gridline" />
+                <text x="@x" y="307" text-anchor="@xAnchor" class="axis-label">@FormatAxis(xValue)</text>
+            </g>
+        }
+        @foreach (double yValue in AxisTicks(YMinimum, YMaximum))
+        {
+            double normalized = (yValue - YMinimum) / (YMaximum - YMinimum);
+            double y = DepthIncreasesDownward
+                ? 18.0 + 266.0 * normalized
+                : 284.0 - 266.0 * normalized;
+            <g>
+                <line x1="62" y1="@y" x2="734" y2="@y" class="gridline" />
+                <text x="54" y="@(y + 3)" text-anchor="end" class="axis-label">@FormatAxis(yValue)</text>
+            </g>
+        }
+        @if (ShowZeroYReference && !DepthIncreasesDownward && YMinimum < 0.0 && YMaximum > 0.0)
+        {
+            double zeroY = 284.0 - 266.0 * (0.0 - YMinimum) / (YMaximum - YMinimum);
+            <g>
+                <line x1="62" y1="@zeroY" x2="734" y2="@zeroY" class="zero-reference" />
+                <text x="730" y="@(zeroY - 4)" text-anchor="end" class="zero-reference-label">zero</text>
+            </g>
+        }
+        @foreach (ChartSeries series in Series)
+        {
+            <path d="@TracePath(series)" fill="none" stroke="@series.Color" stroke-width="2.4" class="trace" />
+        }
+        <text x="398" y="326" text-anchor="middle" class="axis-title">@XAxisLabel</text>
+        <text x="11" y="151" text-anchor="middle" transform="rotate(-90 11 151)" class="axis-title">@YAxisLabel</text>
+    </svg>
+</div>
+
+@code {
+    [Parameter, EditorRequired] public string Title { get; set; } = string.Empty;
+    [Parameter, EditorRequired] public string XAxisLabel { get; set; } = string.Empty;
+    [Parameter, EditorRequired] public string YAxisLabel { get; set; } = string.Empty;
+    [Parameter, EditorRequired] public IReadOnlyList<ChartSeries> Series { get; set; } = Array.Empty<ChartSeries>();
+    [Parameter] public bool DepthIncreasesDownward { get; set; }
+    [Parameter] public bool AccumulateXAxisRange { get; set; }
+    [Parameter] public int XAxisResetVersion { get; set; }
+    [Parameter] public bool AccumulateYAxisRange { get; set; }
+    [Parameter] public int YAxisResetVersion { get; set; }
+    [Parameter] public bool ShowZeroYReference { get; set; }
+    [Parameter] public bool NonnegativeYAxis { get; set; }
+    [Parameter] public double? FixedYMinimum { get; set; }
+    [Parameter] public double? FixedYMaximum { get; set; }
+
+    private double? observedXMinimum_;
+    private double? observedXMaximum_;
+    private int appliedXAxisResetVersion_ = int.MinValue;
+    private double? observedYMinimum_;
+    private double? observedYMaximum_;
+    private int appliedYAxisResetVersion_ = int.MinValue;
+
+    private IEnumerable<(double X, double Y)> Points => Series.SelectMany(series =>
+        series.X.Zip(series.Y, (x, y) => (X: x, Y: y))).Where(point => double.IsFinite(point.X) && double.IsFinite(point.Y));
+
+    private (double Minimum, double Maximum) XRange =>
+        AccumulateXAxisRange && observedXMinimum_.HasValue && observedXMaximum_.HasValue
+            ? Range(new[] { observedXMinimum_.Value, observedXMaximum_.Value })
+            : Range(Points.Select(point => point.X));
+    private double XMinimum => XRange.Minimum;
+    private double XMaximum => XRange.Maximum;
+    private (double Minimum, double Maximum) YRange
+    {
+        get
+        {
+            (double Minimum, double Maximum) range =
+                AccumulateYAxisRange && observedYMinimum_.HasValue && observedYMaximum_.HasValue
+            ? Range(new[] { observedYMinimum_.Value, observedYMaximum_.Value })
+            : Range(Points.Select(point => point.Y));
+            range = NonnegativeYAxis
+                ? (0.0, System.Math.Max(range.Maximum, 1.0e-6))
+                : range;
+            double minimum = FixedYMinimum ?? range.Minimum;
+            double maximum = FixedYMaximum ?? range.Maximum;
+            return maximum > minimum
+                ? (minimum, maximum)
+                : Range(new[] { minimum });
+        }
+    }
+    private double YMinimum => YRange.Minimum;
+    private double YMaximum => YRange.Maximum;
+
+    protected override void OnParametersSet()
+    {
+        (double X, double Y)[] current = Points.ToArray();
+        UpdateObservedRange(
+            AccumulateXAxisRange,
+            XAxisResetVersion,
+            current.Select(point => point.X),
+            ref observedXMinimum_,
+            ref observedXMaximum_,
+            ref appliedXAxisResetVersion_);
+        UpdateObservedRange(
+            AccumulateYAxisRange,
+            YAxisResetVersion,
+            current.Select(point => point.Y),
+            ref observedYMinimum_,
+            ref observedYMaximum_,
+            ref appliedYAxisResetVersion_);
+    }
+
+    private static void UpdateObservedRange(
+        bool accumulate,
+        int resetVersion,
+        IEnumerable<double> values,
+        ref double? observedMinimum,
+        ref double? observedMaximum,
+        ref int appliedResetVersion)
+    {
+        if (!accumulate)
+        {
+            observedMinimum = null;
+            observedMaximum = null;
+            appliedResetVersion = resetVersion;
+            return;
+        }
+
+        double[] current = values.Where(double.IsFinite).ToArray();
+        if (current.Length == 0)
+        {
+            return;
+        }
+        double currentMinimum = current.Min();
+        double currentMaximum = current.Max();
+        if (appliedResetVersion != resetVersion || !observedMinimum.HasValue || !observedMaximum.HasValue)
+        {
+            observedMinimum = currentMinimum;
+            observedMaximum = currentMaximum;
+        }
+        else
+        {
+            observedMinimum = Math.Min(observedMinimum.Value, currentMinimum);
+            observedMaximum = Math.Max(observedMaximum.Value, currentMaximum);
+        }
+        appliedResetVersion = resetVersion;
+    }
+
+    private string TracePath(ChartSeries series)
+    {
+        (double xMin, double xMax) = XRange;
+        (double yMin, double yMax) = YRange;
+        var path = new System.Text.StringBuilder();
+        bool startSegment = true;
+        foreach ((double x, double y) in series.X.Zip(series.Y))
+        {
+            if (!double.IsFinite(x) || !double.IsFinite(y))
+            {
+                startSegment = true;
+                continue;
+            }
+            double px = 62.0 + 672.0 * (x - xMin) / (xMax - xMin);
+            double normalized = (y - yMin) / (yMax - yMin);
+            double py = DepthIncreasesDownward ? 18.0 + 266.0 * normalized : 284.0 - 266.0 * normalized;
+            path.Append(startSegment ? " M " : " L ")
+                .Append(px.ToString("F2", CultureInfo.InvariantCulture))
+                .Append(',')
+                .Append(py.ToString("F2", CultureInfo.InvariantCulture));
+            startSegment = false;
+        }
+        return path.ToString();
+    }
+
+    private static (double Minimum, double Maximum) Range(IEnumerable<double> source)
+    {
+        double[] values = source.Where(double.IsFinite).ToArray();
+        if (values.Length == 0)
+        {
+            return (0.0, 1.0);
+        }
+        double minimum = values.Min();
+        double maximum = values.Max();
+        if (Math.Abs(maximum - minimum) < 1.0e-12 * Math.Max(Math.Abs(maximum), 1.0))
+        {
+            double padding = Math.Max(Math.Abs(maximum) * 0.05, 1.0e-6);
+            return (minimum - padding, maximum + padding);
+        }
+        double margin = 0.05 * (maximum - minimum);
+        return (minimum - margin, maximum + margin);
+    }
+
+    private static IReadOnlyList<double> AxisTicks(double minimum, double maximum) =>
+        minimum < 0.0 && maximum > 0.0
+            ? new[] { minimum, 0.5 * minimum, 0.0, 0.5 * maximum, maximum }
+            : Enumerable.Range(0, 5)
+                .Select(index => minimum + index / 4.0 * (maximum - minimum))
+                .ToArray();
+
+    private static string FormatAxis(double value) => value.ToString("G4", CultureInfo.InvariantCulture);
+}
