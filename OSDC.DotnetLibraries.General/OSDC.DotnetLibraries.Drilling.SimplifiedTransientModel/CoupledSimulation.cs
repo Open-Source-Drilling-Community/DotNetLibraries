@@ -70,6 +70,7 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
 
             double[] axial = new double[nodeCount];
             double[] normal = new double[nodeCount];
+            Vector3d[] tangent = CellTangents(hydraulicGeometry);
             double hydraulicForceMultiplier =
                 specification.Calibration?.Mechanics.HydraulicAxialForceMultiplier ?? 1.0;
             double surfaceInternalPressure = hydraulics.InletPressure;
@@ -115,13 +116,22 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
                     double containedFluidMass = center.InternalDensity * internalArea;
                     double displacedFluidMass = center.AnnularDensity * outsideArea;
                     double submergedLineMass = element.DistributedMass + containedFluidMass - displacedFluidMass;
-                    double transverseWeight = submergedLineMass * specification.Hydraulics.Gravity *
-                        System.Math.Sin(center.Inclination);
                     double pressureCorrection = hydraulicForceMultiplier *
                         (center.InternalPressure * internalArea - center.AnnularPressure * outsideArea);
                     double effectiveTension = mechanical.ElementAxialForce[element.Index] - pressureCorrection;
+                    // Split the curvature of the path into its inclination and azimuth parts (rad/m).
+                    double inclination = center.Inclination;
+                    double azimuth = hydraulicGeometry.Cells[center.CellIndex].Azimuth;
+                    Vector3d curvature = CurvatureVector(hydraulicGeometry, tangent, center.CellIndex);
+                    double inclinationCurvature = Vector3d.Dot(curvature, new Vector3d(
+                        System.Math.Cos(inclination) * System.Math.Cos(azimuth),
+                        System.Math.Cos(inclination) * System.Math.Sin(azimuth),
+                        -System.Math.Sin(inclination)));
+                    double azimuthCurvature = Vector3d.Dot(curvature, new Vector3d(
+                        -System.Math.Sin(azimuth), System.Math.Cos(azimuth), 0.0));
                     double normalPerLength = ConstrainedContactLoad.PerUnitLength(
-                        transverseWeight, effectiveTension, center.Curvature);
+                        submergedLineMass * specification.Hydraulics.Gravity, effectiveTension,
+                        inclination, inclinationCurvature, azimuthCurvature);
                     double halfNormal = 0.5 * normalPerLength * element.Length;
                     normal[element.StartNode] += halfNormal;
                     normal[element.EndNode] += halfNormal;
@@ -180,7 +190,7 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
                 throw new ArgumentException("Hydraulic snapshot does not match its geometry.", nameof(hydraulics));
             }
 
-            Vector3d[] tangent = geometry.Cells.Select(cell => Tangent(cell.Inclination, cell.Azimuth)).ToArray();
+            Vector3d[] tangent = CellTangents(geometry);
             Vector3d[] sideForce = new Vector3d[count];
             double[] magnitude = new double[count];
             double pipeAboveRotaryTable = specification.Initialization.ActiveStringLength - geometry.ActiveLength;
@@ -273,6 +283,12 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
             return derivative * (geometry.Cells[index].Curvature / derivative.Norm);
         }
 
+        // A geometry never changes after it is built, so its tangents are computed once.
+        private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<HydraulicGeometry, Vector3d[]> TangentCache = new();
+
+        private static Vector3d[] CellTangents(HydraulicGeometry geometry) =>
+            TangentCache.GetValue(geometry, g => g.Cells.Select(cell => Tangent(cell.Inclination, cell.Azimuth)).ToArray());
+
         private static Vector3d Tangent(double inclination, double azimuth) => new(
             System.Math.Sin(inclination) * System.Math.Cos(azimuth),
             System.Math.Sin(inclination) * System.Math.Sin(azimuth),
@@ -342,7 +358,8 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
                         : 0.0,
                     AnnularMixtureDensity(snapshot, 0),
                     0.0,
-                    0.0);
+                    0.0,
+                    0);
             }
             if (measuredDepth >= geometry.ActiveLength)
             {
@@ -356,7 +373,8 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
                         : 0.0,
                     AnnularMixtureDensity(snapshot, snapshot.AnnularCellDensity.Count - 1),
                     last.Inclination,
-                    last.Curvature);
+                    last.Curvature,
+                    geometry.Cells.Count - 1);
             }
 
             int index = 0;
@@ -371,7 +389,8 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
                 internalWet ? snapshot.InternalCellDensity[index] : 0.0,
                 AnnularMixtureDensity(snapshot, index),
                 cell.Inclination,
-                cell.Curvature);
+                cell.Curvature,
+                index);
         }
 
         private static double AnnularMixtureDensity(HydraulicTransientSnapshot snapshot, int index)
@@ -387,7 +406,8 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
             double InternalDensity,
             double AnnularDensity,
             double Inclination,
-            double Curvature);
+            double Curvature,
+            int CellIndex);
     }
 
     public enum SlipsBoundaryMode

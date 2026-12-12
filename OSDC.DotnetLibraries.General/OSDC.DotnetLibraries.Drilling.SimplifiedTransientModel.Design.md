@@ -418,9 +418,16 @@ In steady mode, a change in equilibrium elastic deformation affects force and to
 
 ### Contact normal load
 
-The local distributed contact normal load shall be calculated from the resultant transverse load required to constrain the string to the prescribed trajectory. It shall include the transverse component of submerged weight and the curvature contribution of effective axial tension. Negative contact load is not physical and shall be clamped to zero.
+The local distributed contact normal load shall be calculated from the resultant transverse load required to constrain the string to the prescribed trajectory. With measured depth `s` increasing downhole, unit tangent `t`, effective tension `T` (negative in compression), submerged weight per length `w` and the downward unit vector `g`, balancing a curved string element gives the soft-string result (Johancsik, Friesen and Dawson, 1984; Sheppard, Wick and Burgess, 1987):
 
-The first version assumes the string remains in contact wherever this constrained-string calculation produces a positive normal load. It does not solve changing lateral clearance or buckling contact.
+```text
+N' = | T*dt/ds + w*(g - (g.t)*t) |
+   = sqrt( (T*dI/ds - w*sin(I))^2 + (T*sin(I)*dA/ds)^2 )
+```
+
+where `I` is inclination and `A` is azimuth. The weight and tension loads are added as vectors, not as magnitudes. In a build (`dI/ds > 0`) under tension, the tension load points to the high side and relieves the weight load; in a drop it adds to it; in a turn it acts at right angles to it. In compression the tension load reverses. The result is a magnitude and is never negative. The curvature vector `dt/ds` has the magnitude of the interpolated survey curvature and the direction of the change of tangent between the neighboring grid cells; the same vector is used for the thesis eccentricity side force. The effective tension is the one of the last accepted mechanical step.
+
+The first version assumes the string remains in contact wherever this constrained-string calculation produces a nonzero normal load. It does not solve changing lateral clearance or buckling contact.
 
 ### Selectable contact friction
 
