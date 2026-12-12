@@ -294,6 +294,27 @@ static double InterpolateVerticalDepth(
     return profile[^1].TrueVerticalDepthReference;
 }
 
+if (args.Contains("--replay-full", StringComparer.OrdinalIgnoreCase))
+{
+    // Unpaced headless run of the whole packaged stream; reports where and why it ends.
+    Stopwatch replayWall = Stopwatch.StartNew();
+    await using CalibratedPlaybackService replay = new(playbackCasePath, playbackDataPath);
+    await replay.StartFromScratchAsync();
+    PlaybackStatus replayStatus;
+    do
+    {
+        await Task.Delay(500);
+        replayStatus = replay.GetStatus();
+    }
+    while (replayStatus.IsHealthy && !replayStatus.IsComplete);
+    Console.WriteLine($"replay healthy={replayStatus.IsHealthy} complete={replayStatus.IsComplete} " +
+        $"samples={replayStatus.CurrentIndex}/{replayStatus.SampleCount} simulated_s={replayStatus.CurrentTime:F0} " +
+        $"wall_s={replayWall.Elapsed.TotalSeconds:F1} msg={replayStatus.Message}");
+    // Exit code 0 only for a healthy, complete run, so a script or CI job can rely on it.
+    Environment.ExitCode = replayStatus.IsHealthy && replayStatus.IsComplete ? 0 : 1;
+    return;
+}
+
 if (args.Contains("--playback-smoke", StringComparer.OrdinalIgnoreCase))
 {
     int target = 180;
