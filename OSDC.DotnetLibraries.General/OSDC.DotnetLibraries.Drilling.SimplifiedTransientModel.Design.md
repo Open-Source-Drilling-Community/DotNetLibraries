@@ -316,7 +316,7 @@ The steady calculation shall retain local PVT and rheology, gravity, axial and r
 
 ### Wall losses
 
-The uncalibrated wall-loss model shall use a documented generalized Reynolds-number correlation for power-law pipe and concentric-annulus flow with continuous laminar, transitional, and turbulent behavior. Herschel-Bulkley loss shall use apparent consistency `K_app = K + tau_y/gamma_MR^n` at the geometry-corrected Metzner-Reed shear rate, retaining the same continuous regime treatment. It shall reduce exactly to the power-law law when `tau_y=0`. A dimensionless multiplier shall be applied separately to:
+The uncalibrated wall-loss model shall use a documented generalized Reynolds-number correlation for power-law pipe and concentric-annulus flow with continuous laminar, transitional, and turbulent behavior. The annulus is represented by the thin slot of gap `(D_o - D_i)/2` with hydraulic diameter `D_o - D_i`; the generalized Reynolds number uses the nominal wall shear rate `8V/D` (pipe) or `12V/(D_o - D_i)` (annulus), so that the laminar Darcy factors are exactly `64/Re` and `96/Re`. Herschel-Bulkley loss shall use apparent consistency `K_app = K + tau_y/gamma_MR^n` at the geometry-corrected Metzner-Reed shear rate, retaining the same continuous regime treatment. It shall reduce exactly to the power-law law when `tau_y=0`. A dimensionless multiplier shall be applied separately to:
 
 - Internal drill-string distributed loss.
 - Annular distributed loss.
