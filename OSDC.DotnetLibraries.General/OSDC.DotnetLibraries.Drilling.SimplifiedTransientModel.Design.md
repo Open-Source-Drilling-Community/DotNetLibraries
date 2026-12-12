@@ -316,7 +316,7 @@ The steady calculation shall retain local PVT and rheology, gravity, axial and r
 
 ### Wall losses
 
-The uncalibrated wall-loss model shall use a documented generalized Reynolds-number correlation for power-law pipe and concentric-annulus flow with continuous laminar, transitional, and turbulent behavior. Herschel-Bulkley loss shall use apparent consistency `K_app = K + tau_y/gamma_MR^n` at the geometry-corrected Metzner-Reed shear rate, retaining the same continuous regime treatment. It shall reduce exactly to the power-law law when `tau_y=0`. A dimensionless multiplier shall be applied separately to:
+The uncalibrated wall-loss model shall use a documented generalized Reynolds-number correlation for power-law pipe and concentric-annulus flow with continuous laminar, transitional, and turbulent behavior. The annulus is represented by the thin slot of gap `(D_o - D_i)/2` with hydraulic diameter `D_o - D_i`; the generalized Reynolds number uses the nominal wall shear rate `8V/D` (pipe) or `12V/(D_o - D_i)` (annulus), so that the laminar Darcy factors are exactly `64/Re` and `96/Re`. Herschel-Bulkley loss shall use apparent consistency `K_app = K + tau_y/gamma_MR^n` at the geometry-corrected Metzner-Reed shear rate, retaining the same continuous regime treatment. It shall reduce exactly to the power-law law when `tau_y=0`. A dimensionless multiplier shall be applied separately to:
 
 - Internal drill-string distributed loss.
 - Annular distributed loss.
@@ -410,6 +410,14 @@ T_torsion = G*J*partial(theta)/partial(s)
 
 Pressure-induced end forces and buoyancy shall use the hydraulic pressure and density fields from the most recent coupling exchange.
 
+Circulating fluid also drags on the pipe walls. With the flowing pressures in the end forces alone, the friction pressure drop in the bore would act on the bore area and spuriously lower the hook load. The fluid load therefore also contains distributed axial wall shear. Per element it is the friction pressure gradient that the hydraulic solver applied in the cell (signed, positive for flow toward the bit relative to the pipe, with the friction multipliers included) times the flow area times the element length:
+
+```text
+q_wall = f_internal*A_internal + k*f_annulus*A_annulus      (downward positive)
+```
+
+Bore friction acts wholly on the pipe, so it cancels the friction part of the bore end forces exactly: pumping changes the hook load only through the annulus, by `-(A_outside + k*A_annulus)*dp_friction,annulus`. The pipe's share `k` of the annular wall friction is the Lamb laminar Newtonian concentric-annulus split, `k = 1/(2 ln(D_hole/D_pipe)) - r^2/(1 - r^2)` with `r = D_pipe/D_hole` (it tends to 1/2 for a thin slot). Local losses (tool joints, pack-off, bed) are inside the solver gradient and take the same split; the bit and BHA restrictions are internal and are already covered by the end forces. Moving-pipe viscous drag follows from the relative velocity the solver uses; the Couette shear that pipe motion alone puts on the pipe wall in the annulus, `2*pi*mu*V/ln(D_hole/D_pipe)` per length for a Newtonian fluid (0.59 N/m at 1 m/s for 0.05 Pa.s, 0.127 m pipe in a 0.216 m hole), is not added. The laminar split `k` is used for every flow regime. No wall shear is applied to the pipe where the annulus liquid level is below the element. Nozzle jet thrust, eccentricity, rotation and non-Newtonian shear localization are not modelled. The hydraulic axial-force multiplier scales the wall shear together with the end forces.
+
 ### Selectable transient, steady, or disabled mechanics
 
 `MechanicalDynamicsMode.Transient` is the default and retains the inertial balances, modal damping, and average-acceleration Newmark integration. `MechanicalDynamicsMode.SteadyState` instead removes acceleration and modal-damping terms and solves the elastic axial and torsional equilibrium at each coupling interval. The top axial and angular velocities advance the rigid string position. When the on-bottom solve prescribes ROP at the bottom, axial velocity is interpolated along material coordinate and the equilibrium reaction supplies WOB. The steady torsional speed is the prescribed top speed throughout the string, while elastic twist supplies torque reactions. `MechanicalDynamicsMode.Disabled` advances only the synchronized clock, freezes all mechanical and bit-rock state, and ignores subsequent axial, rotational, load, and contact commands.
@@ -418,9 +426,16 @@ In steady mode, a change in equilibrium elastic deformation affects force and to
 
 ### Contact normal load
 
-The local distributed contact normal load shall be calculated from the resultant transverse load required to constrain the string to the prescribed trajectory. It shall include the transverse component of submerged weight and the curvature contribution of effective axial tension. Negative contact load is not physical and shall be clamped to zero.
+The local distributed contact normal load shall be calculated from the resultant transverse load required to constrain the string to the prescribed trajectory. With measured depth `s` increasing downhole, unit tangent `t`, effective tension `T` (negative in compression), submerged weight per length `w` and the downward unit vector `g`, balancing a curved string element gives the soft-string result (Johancsik, Friesen and Dawson, 1984; Sheppard, Wick and Burgess, 1987):
 
-The first version assumes the string remains in contact wherever this constrained-string calculation produces a positive normal load. It does not solve changing lateral clearance or buckling contact.
+```text
+N' = | T*dt/ds + w*(g - (g.t)*t) |
+   = sqrt( (T*dI/ds - w*sin(I))^2 + (T*sin(I)*dA/ds)^2 )
+```
+
+where `I` is inclination and `A` is azimuth. The weight and tension loads are added as vectors, not as magnitudes. In a build (`dI/ds > 0`) under tension, the tension load points to the high side and relieves the weight load; in a drop it adds to it; in a turn it acts at right angles to it. In compression the tension load reverses. The result is a magnitude and is never negative. The curvature vector `dt/ds` has the magnitude of the interpolated survey curvature and the direction of the change of tangent between the neighboring grid cells; the same vector is used for the thesis eccentricity side force. The effective tension is the one of the last accepted mechanical step.
+
+The first version assumes the string remains in contact wherever this constrained-string calculation produces a nonzero normal load. It does not solve changing lateral clearance or buckling contact.
 
 ### Selectable contact friction
 

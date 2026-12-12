@@ -179,13 +179,31 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
     public static class ConstrainedContactLoad
     {
         /// <summary>
-        /// Calculates contact normal load per unit length in N/m from signed transverse weight
-        /// and the curvature contribution of effective tension.
+        /// Calculates the contact normal load per unit length in N/m of a soft string on the borehole wall:
+        /// the magnitude of the vector sum of the transverse weight and the tension-curvature load
+        /// (Johancsik, Friesen and Dawson, 1984; Sheppard, Wick and Burgess, 1987).
+        /// The measured depth increases downhole. Balancing a curved element gives
+        /// N' = |T dt/ds + w (g - (g.t) t)|, with t the unit tangent, T the effective tension (negative in
+        /// compression), w the submerged weight per length and g the downward unit vector. In the
+        /// inclination and azimuth directions this is
+        /// N' = sqrt((T kappaI - w sin(inc))^2 + (T kappaA)^2).
+        /// A build (kappaI &gt; 0) under tension therefore relieves the low side, a drop adds to it.
         /// </summary>
-        public static double PerUnitLength(double transverseSubmergedWeight, double effectiveTension, double curvature)
+        /// <param name="submergedWeight">Submerged weight per unit length in N/m (not multiplied by sin(inc)).</param>
+        /// <param name="effectiveTension">Effective tension in N.</param>
+        /// <param name="inclination">Inclination in rad.</param>
+        /// <param name="inclinationCurvature">Signed rate of change of inclination with measured depth in rad/m.</param>
+        /// <param name="azimuthCurvature">Signed rate of change of azimuth with measured depth multiplied by sin(inc) in rad/m.</param>
+        public static double PerUnitLength(
+            double submergedWeight,
+            double effectiveTension,
+            double inclination,
+            double inclinationCurvature,
+            double azimuthCurvature)
         {
-            double load = transverseSubmergedWeight + effectiveTension * curvature;
-            return System.Math.Max(0.0, load);
+            double inPlane = effectiveTension * inclinationCurvature - submergedWeight * System.Math.Sin(inclination);
+            double outOfPlane = effectiveTension * azimuthCurvature;
+            return System.Math.Sqrt(inPlane * inPlane + outOfPlane * outOfPlane);
         }
     }
 }

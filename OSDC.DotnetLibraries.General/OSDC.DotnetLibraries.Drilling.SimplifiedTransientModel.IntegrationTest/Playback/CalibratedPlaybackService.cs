@@ -16,6 +16,7 @@ public sealed class CalibratedPlaybackService : IAsyncDisposable
     private const double MinimumFillFlow = 1.0e-4;
     private readonly object gate_ = new();
     private readonly string casePath_;
+    private readonly double initialBottomHoleDepth_;
     private readonly AnonymizedPlaybackCase playback_;
     private readonly string resultDirectory_;
     private readonly string resultPath_;
@@ -85,6 +86,7 @@ public sealed class CalibratedPlaybackService : IAsyncDisposable
         casePath_ = casePath;
         ExtractedEightInchCase configuredCase = ExtractedEightInchCase.Load(casePath);
         ConfiguredBhaPressureLossCoefficient = configuredCase.BhaPressureLossCoefficient;
+        initialBottomHoleDepth_ = configuredCase.BottomHoleDepth;
         BhaPolicy = configuredCase.BhaPlaybackPolicy;
         playback_ = AnonymizedPlaybackCase.Load(playbackPath);
         resultDirectory_ = Path.Combine(AppContext.BaseDirectory, "PlaybackResults");
@@ -168,8 +170,8 @@ public sealed class CalibratedPlaybackService : IAsyncDisposable
             standConnectionArmed_ = false;
             lastAxialDirection_ = 1;
             lastConnectionBitDepth_ = null;
-            elevatorHookLoadTare_ = playback_.EstimatedEmptyBlockWeight;
-            topDriveHookLoadTare_ = playback_.EstimatedEmptyBlockWeight;
+            elevatorHookLoadTare_ = playback_.InitialHookLoadTare;
+            topDriveHookLoadTare_ = playback_.InitialHookLoadTare;
             surfaceWeightOnBitBias_ = 0.0;
             surfaceWeightOnBitBiasVariance_ = 20_000.0 * 20_000.0;
         }
@@ -210,8 +212,8 @@ public sealed class CalibratedPlaybackService : IAsyncDisposable
             standConnectionArmed_ = persisted?.StandConnectionArmed ?? false;
             lastAxialDirection_ = persisted?.LastAxialDirection ?? 1;
             lastConnectionBitDepth_ = persisted?.LastConnectionBitDepth;
-            elevatorHookLoadTare_ = persisted?.ElevatorHookLoadTare ?? playback_.EstimatedEmptyBlockWeight;
-            topDriveHookLoadTare_ = persisted?.TopDriveHookLoadTare ?? playback_.EstimatedEmptyBlockWeight;
+            elevatorHookLoadTare_ = persisted?.ElevatorHookLoadTare ?? playback_.InitialHookLoadTare;
+            topDriveHookLoadTare_ = persisted?.TopDriveHookLoadTare ?? playback_.InitialHookLoadTare;
             topDriveConnected_ = persisted?.TopDriveConnected ?? false;
             surfaceWeightOnBitBias_ = persisted?.SurfaceWeightOnBitBias ?? 0.0;
             surfaceWeightOnBitBiasVariance_ = persisted?.SurfaceWeightOnBitBiasVariance ??
@@ -291,10 +293,7 @@ public sealed class CalibratedPlaybackService : IAsyncDisposable
                 }
                 PlaybackSample sample = playback_.Samples[index];
                 PlaybackSample? previous = index == 0 ? null : playback_.Samples[index - 1];
-                PlaybackSample? next = index + 1 < playback_.Samples.Count
-                    ? playback_.Samples[index + 1]
-                    : null;
-                ProcessSample(sample, previous, next);
+                ProcessSample(sample, previous);
                 lock (gate_)
                 {
                     nextIndex_ = index + 1;
@@ -428,11 +427,12 @@ public sealed class CalibratedPlaybackService : IAsyncDisposable
 
     private EightInchRuntime CreateRuntime(PlaybackSample sample)
     {
-        double bitDepth = System.Math.Clamp(sample.BitDepth ?? 5.0, 0.0, 2190.0);
+        double bitDepth = System.Math.Clamp(
+            sample.BitDepth ?? 5.0, AnonymizedPlaybackCase.MinimumModeledBitDepth, 2190.0);
         double holeDepth = System.Math.Clamp(PlaybackHoleDepth(sample, bitDepth), bitDepth, 2190.0);
         if (holeDepth - bitDepth < 1.0e-3)
         {
-            bitDepth = System.Math.Max(0.0, holeDepth - 1.0e-3);
+            bitDepth = System.Math.Max(AnonymizedPlaybackCase.MinimumModeledBitDepth, holeDepth - 1.0e-3);
         }
         // BLOCKPOS is travelling-equipment position, not an unconditional pipe-top elevation:
         // top-drive, elevator, and in-slips configurations have different kinematics. Until the
@@ -486,35 +486,26 @@ public sealed class CalibratedPlaybackService : IAsyncDisposable
         }
 
         // During RIH the source hole-depth channel follows the reconstructed bit depth long
-        // before actual tagging. The first sustained measured WOB identifies the pre-existing
-        // bottom; retain a small clearance while WOB says that the bit is still off bottom.
+        // before actual tagging. The documented top of cement in the case file is the
+        // pre-existing bottom; retain a small clearance while WOB says that the bit is still off bottom.
         return System.Math.Max(
-            System.Math.Max(reported, playback_.InitialOffBottomHoleDepth),
+            System.Math.Max(reported, initialBottomHoleDepth_),
             bitDepth + 0.5);
     }
 
-    private double ReconstructAxialVelocity(
-        PlaybackSample sample,
-        PlaybackSample? previous,
-        PlaybackSample? next)
+    private double ReconstructAxialVelocity(PlaybackSample sample, PlaybackSample? previous)
     {
-        if (previous?.BlockElevation is double previousBlock &&
-            next?.BlockElevation is double nextBlock &&
-            next.Time > previous.Time)
-        {
-            // BLOCKPOS is positive upward while model axial velocity is positive downward.
-            return -(nextBlock - previousBlock) / (next.Time - previous.Time);
-        }
-        if (previous?.BitDepth is double previousBit &&
-            next?.BitDepth is double nextBit &&
-            next.Time > previous.Time)
-        {
-            return (nextBit - previousBit) / (next.Time - previous.Time);
-        }
+        // Backward differences only: a live twin cannot see the next sample.
         if (previous?.BlockElevation is double oldBlock && sample.BlockElevation is double block &&
             sample.Time > previous.Time)
         {
+            // BLOCKPOS is positive upward while model axial velocity is positive downward.
             return -(block - oldBlock) / (sample.Time - previous.Time);
+        }
+        if (previous?.BitDepth is double previousBit && sample.BitDepth is double bit &&
+            sample.Time > previous.Time)
+        {
+            return (bit - previousBit) / (sample.Time - previous.Time);
         }
         return 0.0;
     }
@@ -535,23 +526,15 @@ public sealed class CalibratedPlaybackService : IAsyncDisposable
         return false;
     }
 
-    private static double? LocalBlockAxialVelocity(PlaybackSample sample, PlaybackSample? previous, PlaybackSample? next)
+    private static double? LocalBlockAxialVelocity(PlaybackSample sample, PlaybackSample? previous)
     {
-        if (sample.BlockElevation is not double block)
+        if (sample.BlockElevation is not double block ||
+            previous?.BlockElevation is not double previousBlock ||
+            sample.Time - previous.Time is not (> 0.0 and <= 2.0))
         {
             return null;
         }
-        bool hasPrevious = previous?.BlockElevation.HasValue == true && sample.Time - previous.Time is > 0.0 and <= 2.0;
-        bool hasNext = next?.BlockElevation.HasValue == true && next.Time - sample.Time is > 0.0 and <= 2.0;
-        if (hasPrevious && hasNext)
-        {
-            return (previous!.BlockElevation!.Value - next!.BlockElevation!.Value) / (next.Time - previous.Time);
-        }
-        if (hasPrevious)
-        {
-            return (previous!.BlockElevation!.Value - block) / (sample.Time - previous.Time);
-        }
-        return hasNext ? (block - next!.BlockElevation!.Value) / (next.Time - sample.Time) : null;
+        return (previousBlock - block) / (sample.Time - previous.Time);
     }
 
     internal static double SelectRecoveryAxialVelocity(double reported, double blockVelocity) =>
@@ -650,7 +633,7 @@ public sealed class CalibratedPlaybackService : IAsyncDisposable
         return 0.5 * (low + high);
     }
 
-    private void ProcessSample(PlaybackSample sample, PlaybackSample? previous, PlaybackSample? next)
+    private void ProcessSample(PlaybackSample sample, PlaybackSample? previous)
     {
         ApplyPendingCalibrationResults();
         if (!surfaceLineFilled_ && (sample.InletFlow ?? 0.0) > 1.0e-6)
@@ -706,7 +689,8 @@ public sealed class CalibratedPlaybackService : IAsyncDisposable
                 runtime.HydraulicGeometry.ActiveLength - before.Hydraulics.InternalLiquidLevelDepth,
                 0.0,
                 runtime.Specification.Initialization.ActiveStringLength);
-            double nextBitDepth = System.Math.Clamp(sample.BitDepth ?? measuredBitDepth, 0.0, 2190.0);
+            double nextBitDepth = System.Math.Clamp(
+                sample.BitDepth ?? measuredBitDepth, AnonymizedPlaybackCase.MinimumModeledBitDepth, 2190.0);
             double nextTopElevation = System.Math.Clamp(
                 (inferredActiveStringLength_ ?? nextBitDepth) - nextBitDepth,
                 AnonymizedPlaybackCase.MinimumModeledTopOfStringElevation,
@@ -727,9 +711,9 @@ public sealed class CalibratedPlaybackService : IAsyncDisposable
             surfaceHookLoadWindow_.Clear();
         }
         TryInitializeBitCalibration(sample, runtime, inSlips);
-        double observedAxial = sample.TopAxialVelocity ?? ReconstructAxialVelocity(sample, previous, next);
+        double observedAxial = sample.TopAxialVelocity ?? ReconstructAxialVelocity(sample, previous);
         if (sample.TopAxialVelocity.HasValue && IsRecoveringBlockTelemetry(sample) &&
-            LocalBlockAxialVelocity(sample, previous, next) is double blockVelocity)
+            LocalBlockAxialVelocity(sample, previous) is double blockVelocity)
         {
             observedAxial = SelectRecoveryAxialVelocity(observedAxial, blockVelocity);
         }
@@ -886,6 +870,15 @@ public sealed class CalibratedPlaybackService : IAsyncDisposable
             : StringLengthChange.StandRemoved;
     }
 
+    /// <summary>
+    /// A hook load this close to the tare is the block alone, so the string is in slips whether or not the
+    /// entry dwell has flagged it yet (the first playback sample is the tare itself, so its force is zero).
+    /// </summary>
+    internal static bool IsSlipsTransferForce(double supportedStringForce, double tare) =>
+        System.Math.Abs(supportedStringForce) <= SlipsTransferResidual(tare);
+
+    private static double SlipsTransferResidual(double tare) => System.Math.Max(50_000.0, 0.12 * tare);
+
     private bool UpdateObservedSlips(double? hookLoad, double timeStep)
     {
         if (hookLoad is not double grossHookLoad)
@@ -895,9 +888,7 @@ public sealed class CalibratedPlaybackService : IAsyncDisposable
             return inSlips_;
         }
         double supportedStringForce = grossHookLoad - ActiveHookLoadTare;
-        double maximumTransferResidual = System.Math.Max(
-            50_000.0,
-            0.12 * ActiveHookLoadTare);
+        double maximumTransferResidual = SlipsTransferResidual(ActiveHookLoadTare);
         if (inSlips_)
         {
             bool releaseCandidate = supportedStringForce > 2.0 * maximumTransferResidual;
@@ -1309,7 +1300,10 @@ public sealed class CalibratedPlaybackService : IAsyncDisposable
 
         bool suitable = hydraulicResidualAcceptable && !inSlips && measuredTopStringForce.HasValue && key != null &&
             estimate.BitRock?.IsOnBottom != true && (sample.WeightOnBit ?? 0.0) < 1000.0 &&
-            System.Math.Abs(axial) <= 1.0e-3 && System.Math.Abs(angular) <= 0.05 && flow <= 1.0e-6;
+            System.Math.Abs(axial) <= 1.0e-3 && System.Math.Abs(angular) <= 0.05 && flow <= 1.0e-6 &&
+            // Not a sample the slips dwell has yet to flag: it would enter the mass regression as a string that weighs nothing.
+            // Limit: a true string force below max(50 kN, 12 % of the tare) is skipped as well.
+            !IsSlipsTransferForce(measuredTopStringForce.Value, ActiveHookLoadTare);
         if (!suitable)
         {
             return;
