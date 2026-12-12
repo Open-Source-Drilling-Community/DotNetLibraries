@@ -1019,7 +1019,9 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
                 internalDensity_[0] * specification_.Hydraulics.Gravity * System.Math.Cos(topCell.Inclination) * topHalfLength +
                 commandedInletLoss.PressureGradient * topHalfLength +
                 internalDensity_[0] * topHalfLength / topCell.InternalArea * commandedInletAcceleration;
-            bool passiveInletEligible = System.Math.Abs(inletFlow) <= 1.0e-12;
+            // Forward prescribed flow is a lower bound: a column falling faster than the pump feeds it
+            // draws make-up flow through the pump valves instead of pulling the inlet below the supply pressure.
+            bool passiveInletEligible = inletFlow >= -1.0e-12;
             if (passiveInletSupplyPressure is double supplyPressure &&
                 passiveInletEligible && requiredInletPressure < supplyPressure)
             {

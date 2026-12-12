@@ -1327,6 +1327,99 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel.UnitTest
         }
 
         [Test]
+        public void SuddenPumpFlowReductionIsBoundedByPassiveAtmosphericSupply()
+        {
+            // A sudden pump flow cut on a full column leaves the column moving down faster than it is
+            // fed. The standpipe end would then need a negative absolute pressure (the same cut without
+            // a supply pressure ends in HYDRAULIC_INLET_PRESSURE_NONPHYSICAL). The pump valves admit
+            // make-up flow instead, so the inlet holds the supply pressure and the flow decays.
+            const double pumpFlow = 0.0005;
+            const double reducedPositiveFlow = 1.0e-6;
+            const double atmosphericPressure = 101325.0;
+            SimulationSpecification specification = CreateSpecification(includeFloatValve: true);
+            HydraulicGeometry geometry = HydraulicGeometryBuilder.Build(
+                specification, PreparedGridBuilder.Build(specification).Grid!).Geometry!;
+            HydraulicSteadySnapshot steady = HydraulicSteadyStateSolver.Solve(
+                specification, geometry,
+                new HydraulicSteadyInputs(pumpFlow, atmosphericPressure)).Snapshot!;
+            HydraulicTransientSystem system = new(specification, geometry, steady);
+
+            for (int step = 0; step < 100; step++)
+            {
+                HydraulicTransientStepResult result = system.Advance(0.1, new HydraulicTransientInputs(
+                    reducedPositiveFlow, atmosphericPressure,
+                    InternalFillConfirmation: InternalFillConfirmationMode.PressureConfirmed,
+                    PassiveInletSupplyPressure: atmosphericPressure));
+
+                Assert.That(result.IsSuccess, Is.True, JoinIssues(result.Validation));
+                Assert.That(result.Snapshot.InletPressure, Is.GreaterThanOrEqualTo(atmosphericPressure - 1.0e-6));
+                Assert.That(result.Snapshot.AppliedInletFlowRate, Is.GreaterThanOrEqualTo(reducedPositiveFlow));
+                if (step == 0)
+                {
+                    Assert.That(result.Snapshot.InletPressure, Is.EqualTo(atmosphericPressure).Within(1.0e-9));
+                    Assert.That(result.Snapshot.AppliedInletFlowRate, Is.GreaterThan(10.0 * reducedPositiveFlow));
+                    Assert.That(result.Validation.Issues.Any(issue =>
+                        issue.Code == "HYDRAULIC_PASSIVE_INLET_SUPPLY"), Is.True);
+                }
+            }
+        }
+
+        [Test]
+        public void PassiveSupplyBoundChangesNothingWhileTheRequiredInletPressureIsAboveTheSupply()
+        {
+            // 0.5 L/s steady, raised to 0.6 L/s: the flow acceleration puts the required inlet pressure above
+            // atmospheric, so the bound must not act and the whole state must equal the run without a supply pressure.
+            const double atmosphericPressure = 101325.0;
+            SimulationSpecification specification = CreateSpecification(includeFloatValve: true);
+            HydraulicGeometry geometry = HydraulicGeometryBuilder.Build(
+                specification, PreparedGridBuilder.Build(specification).Grid!).Geometry!;
+            HydraulicSteadySnapshot steady = HydraulicSteadyStateSolver.Solve(
+                specification, geometry,
+                new HydraulicSteadyInputs(0.0005, atmosphericPressure)).Snapshot!;
+            HydraulicTransientSystem bounded = new(specification, geometry, steady);
+            HydraulicTransientSystem free = new(specification, geometry, steady);
+
+            for (int step = 0; step < 10; step++)
+            {
+                HydraulicTransientStepResult withSupply = bounded.Advance(0.02, new HydraulicTransientInputs(
+                    0.0006, atmosphericPressure, PassiveInletSupplyPressure: atmosphericPressure));
+                HydraulicTransientStepResult without = free.Advance(0.02, new HydraulicTransientInputs(
+                    0.0006, atmosphericPressure));
+
+                Assert.That(withSupply.IsSuccess, Is.True, JoinIssues(withSupply.Validation));
+                Assert.That(withSupply.Validation.Issues.Any(issue =>
+                    issue.Code == "HYDRAULIC_PASSIVE_INLET_SUPPLY"), Is.False);
+                Assert.That(withSupply.Snapshot.InletPressure, Is.EqualTo(without.Snapshot.InletPressure));
+                Assert.That(withSupply.Snapshot.AppliedInletFlowRate, Is.EqualTo(0.0006));
+                Assert.That(withSupply.Snapshot.InternalCellPressure, Is.EqualTo(without.Snapshot.InternalCellPressure));
+                Assert.That(withSupply.Snapshot.AnnularCellPressure, Is.EqualTo(without.Snapshot.AnnularCellPressure));
+                Assert.That(withSupply.Snapshot.InternalFaceFlow, Is.EqualTo(without.Snapshot.InternalFaceFlow));
+            }
+        }
+
+        [Test]
+        public void NegativeCommandedFlowIsNotBoundedByThePassiveSupply()
+        {
+            const double atmosphericPressure = 101325.0;
+            SimulationSpecification specification = CreateSpecification();
+            HydraulicGeometry geometry = HydraulicGeometryBuilder.Build(
+                specification, PreparedGridBuilder.Build(specification).Grid!).Geometry!;
+            HydraulicSteadySnapshot steady = HydraulicSteadyStateSolver.Solve(
+                specification, geometry,
+                new HydraulicSteadyInputs(0.0005, atmosphericPressure)).Snapshot!;
+            HydraulicTransientSystem system = new(specification, geometry, steady);
+
+            HydraulicTransientStepResult result = system.Advance(0.1, new HydraulicTransientInputs(
+                -0.0005, atmosphericPressure,
+                InternalFillConfirmation: InternalFillConfirmationMode.PressureConfirmed,
+                PassiveInletSupplyPressure: atmosphericPressure));
+
+            Assert.That(result.IsSuccess, Is.False, "negative commanded flow must still be rejected");
+            Assert.That(result.Validation.Issues.Select(issue => issue.Code).ToArray(),
+                Does.Contain("HYDRAULIC_INLET_PRESSURE_NONPHYSICAL").And.Not.Contain("HYDRAULIC_PASSIVE_INLET_SUPPLY"));
+        }
+
+        [Test]
         public void BitLumpedFloatValveDoesNotRefineTheHydraulicGrid()
         {
             SimulationSpecification specification = CreateSpecification(includeFloatValve: true);
