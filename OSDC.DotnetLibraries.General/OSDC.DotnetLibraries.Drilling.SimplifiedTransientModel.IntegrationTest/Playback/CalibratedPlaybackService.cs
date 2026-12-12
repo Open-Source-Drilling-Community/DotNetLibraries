@@ -870,6 +870,15 @@ public sealed class CalibratedPlaybackService : IAsyncDisposable
             : StringLengthChange.StandRemoved;
     }
 
+    /// <summary>
+    /// A hook load this close to the tare is the block alone, so the string is in slips whether or not the
+    /// entry dwell has flagged it yet (the first playback sample is the tare itself, so its force is zero).
+    /// </summary>
+    internal static bool IsSlipsTransferForce(double supportedStringForce, double tare) =>
+        System.Math.Abs(supportedStringForce) <= SlipsTransferResidual(tare);
+
+    private static double SlipsTransferResidual(double tare) => System.Math.Max(50_000.0, 0.12 * tare);
+
     private bool UpdateObservedSlips(double? hookLoad, double timeStep)
     {
         if (hookLoad is not double grossHookLoad)
@@ -879,9 +888,7 @@ public sealed class CalibratedPlaybackService : IAsyncDisposable
             return inSlips_;
         }
         double supportedStringForce = grossHookLoad - ActiveHookLoadTare;
-        double maximumTransferResidual = System.Math.Max(
-            50_000.0,
-            0.12 * ActiveHookLoadTare);
+        double maximumTransferResidual = SlipsTransferResidual(ActiveHookLoadTare);
         if (inSlips_)
         {
             bool releaseCandidate = supportedStringForce > 2.0 * maximumTransferResidual;
@@ -1293,7 +1300,10 @@ public sealed class CalibratedPlaybackService : IAsyncDisposable
 
         bool suitable = hydraulicResidualAcceptable && !inSlips && measuredTopStringForce.HasValue && key != null &&
             estimate.BitRock?.IsOnBottom != true && (sample.WeightOnBit ?? 0.0) < 1000.0 &&
-            System.Math.Abs(axial) <= 1.0e-3 && System.Math.Abs(angular) <= 0.05 && flow <= 1.0e-6;
+            System.Math.Abs(axial) <= 1.0e-3 && System.Math.Abs(angular) <= 0.05 && flow <= 1.0e-6 &&
+            // Not a sample the slips dwell has yet to flag: it would enter the mass regression as a string that weighs nothing.
+            // Limit: a true string force below max(50 kN, 12 % of the tare) is skipped as well.
+            !IsSlipsTransferForce(measuredTopStringForce.Value, ActiveHookLoadTare);
         if (!suitable)
         {
             return;
