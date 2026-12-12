@@ -77,7 +77,9 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
         double CumulativeInternalFillCorrectionVolume = 0.0,
         double AppliedInletFlowRate = double.NaN,
         IReadOnlyList<double>? PackedCuttingsAreaFraction = null,
-        IReadOnlyList<double>? BedObstructionAreaFraction = null);
+        IReadOnlyList<double>? BedObstructionAreaFraction = null,
+        IReadOnlyList<double>? InternalFrictionGradient = null,
+        IReadOnlyList<double>? AnnularFrictionGradient = null);
 
     public sealed record HydraulicTransientStepResult(
         HydraulicTransientSnapshot Snapshot,
@@ -116,6 +118,10 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
         private double[] bedArea_;
         private double[] packedCuttingsAreaFraction_;
         private double[] bedObstructionAreaFraction_;
+        // Signed wall-friction pressure gradient (Pa/m, positive for flow toward the bit) that the last
+        // accepted momentum update applied in each cell; the string's wall shear load is built from it.
+        private double[] internalFrictionGradient_;
+        private double[] annularFrictionGradient_;
         private double[][] internalMudCoordinateMass_;
         private double[][] annularMudCoordinateMass_;
         private double[] internalGelAge_;
@@ -174,6 +180,8 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
             bedArea_ = depositedBedArea?.ToArray() ?? new double[count];
             packedCuttingsAreaFraction_ = new double[count];
             bedObstructionAreaFraction_ = new double[count];
+            internalFrictionGradient_ = initialState.InternalFrictionGradient.ToArray();
+            annularFrictionGradient_ = initialState.AnnularFrictionGradient.ToArray();
             openAnnularArea_ = initialState.OpenAnnularArea.ToArray();
             internalPressure_ = new double[count];
             annularPressure_ = new double[count];
@@ -464,6 +472,8 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
             suspendedVolumeFraction_ = newSuspendedVolumeFraction;
             packedCuttingsAreaFraction_ = newPackedCuttingsAreaFraction;
             bedObstructionAreaFraction_ = newBedObstructionAreaFraction;
+            internalFrictionGradient_ = InterpolateCellField(oldGeometry, internalFrictionGradient_, newGeometry);
+            annularFrictionGradient_ = InterpolateCellField(oldGeometry, annularFrictionGradient_, newGeometry);
             internalFlow_ = newInternalFlow;
             annularFlow_ = newAnnularFlow;
             openAnnularArea_ = newOpenArea;
@@ -872,6 +882,8 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
         {
             int count = geometry_.Cells.Count;
             openAnnularArea_ = steady.OpenAnnularArea.ToArray();
+            internalFrictionGradient_ = steady.InternalFrictionGradient.ToArray();
+            annularFrictionGradient_ = steady.AnnularFrictionGradient.ToArray();
             for (int index = 0; index < count; index++)
             {
                 HydraulicCellGeometry cell = geometry_.Cells[index];
@@ -921,6 +933,9 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
             {
                 appliedInletFlowRate_ = inletFlow;
                 AdvancePartialInternalFill(timeStep, inletFlow, annulusAutoFill, axialWall, angularWall);
+                // This branch applies no momentum update, so no wall friction acts on the string.
+                internalFrictionGradient_ = new double[count];
+                annularFrictionGradient_ = new double[count];
                 return true;
             }
             double[] newInternalFlow = (double[])internalFlow_.Clone();
@@ -928,6 +943,8 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
             double previousInletFlow = internalFlow_[0];
             bool passiveInletBoundary = false;
             newInternalFlow[0] = inletFlow;
+            double[] newInternalFriction = new double[count];
+            double[] newAnnularFriction = new double[count];
 
             for (int face = 1; face < count; face++)
             {
@@ -952,7 +969,8 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
                     0.0,
                     0.0,
                     specification_.Hydraulics.InternalFrictionMultiplier,
-                    timeStep);
+                    timeStep,
+                    newInternalFriction);
                 newInternalFlow[face] = predictedInternalFlow;
                 newAnnularFlow[face] = AdvanceInteriorFace(
                     HydraulicConduit.ConcentricAnnulus,
@@ -975,7 +993,8 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
                     eccentricity[face - 1],
                     eccentricity[face],
                     specification_.Hydraulics.AnnularFrictionMultiplier,
-                    timeStep);
+                    timeStep,
+                    newAnnularFriction);
             }
 
             HydraulicCellGeometry topCell = geometry_.Cells[0];
@@ -1044,6 +1063,10 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
             annularBitPressure_ = annularPressure_[last] +
                 (annularMixtureDensity_[last] * specification_.Hydraulics.Gravity * System.Math.Cos(bottomCell.Inclination) -
                 annularBottomLoss.PressureGradient) * halfLength;
+            newInternalFriction[0] += 0.5 * commandedInletLoss.PressureGradient;
+            newAnnularFriction[0] += 0.5 * topAnnularLoss.PressureGradient;
+            newInternalFriction[last] += 0.5 * internalBottomLoss.PressureGradient;
+            newAnnularFriction[last] += 0.5 * annularBottomLoss.PressureGradient;
 
             if (subBitGelPressure_ != null && !subBitGelPressure_.Advance(
                     timeStep,
@@ -1156,6 +1179,8 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
             }
 
             internalFlow_ = newInternalFlow;
+            internalFrictionGradient_ = newInternalFriction;
+            annularFrictionGradient_ = newAnnularFriction;
             appliedInletFlowRate_ = internalFlow_[0];
             annularFlow_ = newAnnularFlow;
             internalMass_ = newInternalMass;
@@ -1314,7 +1339,8 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
             double upstreamEccentricity,
             double downstreamEccentricity,
             double multiplier,
-            double timeStep)
+            double timeStep,
+            double[] cellFriction)
         {
             HydraulicCellGeometry upstreamCell = geometry_.Cells[face - 1];
             HydraulicCellGeometry downstreamCell = geometry_.Cells[face];
@@ -1333,6 +1359,9 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
                 upstreamDensity * System.Math.Cos(upstreamCell.Inclination) * upstreamLength +
                 downstreamDensity * System.Math.Cos(downstreamCell.Inclination) * downstreamLength);
             double friction = upstreamLoss.PressureGradient * upstreamLength + downstreamLoss.PressureGradient * downstreamLength;
+            // Each cell's friction is the length-weighted mean of the two half-cells the faces use.
+            cellFriction[face - 1] += 0.5 * upstreamLoss.PressureGradient;
+            cellFriction[face] += 0.5 * downstreamLoss.PressureGradient;
             double acceleration = area / (density * length) * (upstreamPressure - downstreamPressure + gravity - friction);
             return flow + timeStep * acceleration;
         }
@@ -1898,7 +1927,9 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
                 cumulativeInternalFillCorrectionVolume_,
                 appliedInletFlowRate_,
                 Array.AsReadOnly((double[])packedCuttingsAreaFraction_.Clone()),
-                Array.AsReadOnly((double[])bedObstructionAreaFraction_.Clone()));
+                Array.AsReadOnly((double[])bedObstructionAreaFraction_.Clone()),
+                Array.AsReadOnly((double[])internalFrictionGradient_.Clone()),
+                Array.AsReadOnly((double[])annularFrictionGradient_.Clone()));
         }
 
         private double TotalMass() => internalMass_.Sum() + annularMass_.Sum();
@@ -2424,6 +2455,8 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
                 (double[])bedArea_.Clone(),
                 (double[])packedCuttingsAreaFraction_.Clone(),
                 (double[])bedObstructionAreaFraction_.Clone(),
+                (double[])internalFrictionGradient_.Clone(),
+                (double[])annularFrictionGradient_.Clone(),
                 internalMudCoordinateMass_.Select(values => (double[])values.Clone()).ToArray(),
                 annularMudCoordinateMass_.Select(values => (double[])values.Clone()).ToArray(),
                 (double[])internalGelAge_.Clone(),
@@ -2475,6 +2508,8 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
             bedArea_ = checkpoint.BedArea;
             packedCuttingsAreaFraction_ = checkpoint.PackedCuttingsAreaFraction;
             bedObstructionAreaFraction_ = checkpoint.BedObstructionAreaFraction;
+            internalFrictionGradient_ = checkpoint.InternalFrictionGradient;
+            annularFrictionGradient_ = checkpoint.AnnularFrictionGradient;
             internalMudCoordinateMass_ = checkpoint.InternalMudCoordinateMass;
             annularMudCoordinateMass_ = checkpoint.AnnularMudCoordinateMass;
             internalGelAge_ = checkpoint.InternalGelAge;
@@ -2671,6 +2706,8 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
             double[] BedArea,
             double[] PackedCuttingsAreaFraction,
             double[] BedObstructionAreaFraction,
+            double[] InternalFrictionGradient,
+            double[] AnnularFrictionGradient,
             double[][] InternalMudCoordinateMass,
             double[][] AnnularMudCoordinateMass,
             double[] InternalGelAge,

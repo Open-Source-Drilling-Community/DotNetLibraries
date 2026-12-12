@@ -113,6 +113,30 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
 
                 if (centerDepth >= 0.0 && centerDepth <= hydraulicGeometry.ActiveLength)
                 {
+                    // The fluid also drags on the pipe walls. Bore friction acts wholly on the pipe, so it
+                    // cancels the friction in the bore pressure end forces; only the pipe's share of the
+                    // annular friction is left. Signed gradients follow the flow relative to the pipe.
+                    HydraulicCellGeometry centerCell = hydraulicGeometry.Cells[center.CellIndex];
+                    double wallShear = 0.0;
+                    if (hydraulics.InternalFrictionGradient is { } internalFriction &&
+                        hydraulics.AnnularFrictionGradient is { } annularFriction &&
+                        internalFriction.Count == hydraulicGeometry.Cells.Count &&
+                        annularFriction.Count == hydraulicGeometry.Cells.Count)
+                    {
+                        double annularArea = hydraulics.OpenAnnularArea[center.CellIndex];
+                        wallShear = hydraulicForceMultiplier * element.Length * (
+                            (internalColumnFull || centerDepth > hydraulics.InternalLiquidLevelDepth
+                                ? internalFriction[center.CellIndex] * internalArea
+                                : 0.0) +
+                            (centerDepth > hydraulics.AnnularLiquidLevelDepth
+                                ? PipeShareOfAnnularFriction(centerCell.DrillStringOutsideDiameter,
+                                    centerCell.WellboreInsideDiameter) *
+                                  annularFriction[center.CellIndex] * annularArea
+                                : 0.0));
+                    }
+                    axial[element.StartNode] += 0.5 * wallShear;
+                    axial[element.EndNode] += 0.5 * wallShear;
+
                     double containedFluidMass = center.InternalDensity * internalArea;
                     double displacedFluidMass = center.AnnularDensity * outsideArea;
                     double submergedLineMass = element.DistributedMass + containedFluidMass - displacedFluidMass;
@@ -138,6 +162,30 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
                 }
             }
             return new MechanicalCouplingLoads(Array.AsReadOnly(axial), Array.AsReadOnly(normal));
+        }
+
+        /// <summary>
+        /// Fraction of the annular wall friction force that acts on the pipe's outer wall. Exact for laminar
+        /// Newtonian flow in a concentric annulus (Lamb): the shear stress vanishes at
+        /// r_m^2 = (r_o^2 - r_i^2) / (2 ln(r_o / r_i)), and the inner wall carries
+        /// (r_m^2 - r_i^2) / (r_o^2 - r_i^2) of the force. It tends to 1/2 for a thin slot.
+        /// shortcut: the turbulent split is by perimeter, D_i / (D_i + D_o), a few percent lower in
+        /// drilling annuli; eccentricity, rotation and non-Newtonian shear localization are ignored, and so is the Couette
+        /// shear of the pipe's own axial motion.
+        /// </summary>
+        internal static double PipeShareOfAnnularFriction(double pipeOutsideDiameter, double holeDiameter)
+        {
+            if (!(pipeOutsideDiameter > 0.0) || !(holeDiameter > pipeOutsideDiameter))
+            {
+                return 0.5;
+            }
+            double ratio = pipeOutsideDiameter / holeDiameter;
+            if (ratio > 0.999)
+            {
+                return 0.5;
+            }
+            double ratioSquared = ratio * ratio;
+            return 1.0 / (2.0 * -System.Math.Log(ratio)) - ratioSquared / (1.0 - ratioSquared);
         }
 
         public static HydraulicWallMotion MapWallMotion(

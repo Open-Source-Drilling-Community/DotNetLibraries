@@ -410,6 +410,14 @@ T_torsion = G*J*partial(theta)/partial(s)
 
 Pressure-induced end forces and buoyancy shall use the hydraulic pressure and density fields from the most recent coupling exchange.
 
+Circulating fluid also drags on the pipe walls. With the flowing pressures in the end forces alone, the friction pressure drop in the bore would act on the bore area and spuriously lower the hook load. The fluid load therefore also contains distributed axial wall shear. Per element it is the friction pressure gradient that the hydraulic solver applied in the cell (signed, positive for flow toward the bit relative to the pipe, with the friction multipliers included) times the flow area times the element length:
+
+```text
+q_wall = f_internal*A_internal + k*f_annulus*A_annulus      (downward positive)
+```
+
+Bore friction acts wholly on the pipe, so it cancels the friction part of the bore end forces exactly: pumping changes the hook load only through the annulus, by `-(A_outside + k*A_annulus)*dp_friction,annulus`. The pipe's share `k` of the annular wall friction is the Lamb laminar Newtonian concentric-annulus split, `k = 1/(2 ln(D_hole/D_pipe)) - r^2/(1 - r^2)` with `r = D_pipe/D_hole` (it tends to 1/2 for a thin slot). Local losses (tool joints, pack-off, bed) are inside the solver gradient and take the same split; the bit and BHA restrictions are internal and are already covered by the end forces. Moving-pipe viscous drag follows from the relative velocity the solver uses; the Couette shear that pipe motion alone puts on the pipe wall in the annulus, `2*pi*mu*V/ln(D_hole/D_pipe)` per length for a Newtonian fluid (0.59 N/m at 1 m/s for 0.05 Pa.s, 0.127 m pipe in a 0.216 m hole), is not added. The laminar split `k` is used for every flow regime. No wall shear is applied to the pipe where the annulus liquid level is below the element. Nozzle jet thrust, eccentricity, rotation and non-Newtonian shear localization are not modelled. The hydraulic axial-force multiplier scales the wall shear together with the end forces.
+
 ### Selectable transient, steady, or disabled mechanics
 
 `MechanicalDynamicsMode.Transient` is the default and retains the inertial balances, modal damping, and average-acceleration Newmark integration. `MechanicalDynamicsMode.SteadyState` instead removes acceleration and modal-damping terms and solves the elastic axial and torsional equilibrium at each coupling interval. The top axial and angular velocities advance the rigid string position. When the on-bottom solve prescribes ROP at the bottom, axial velocity is interpolated along material coordinate and the equilibrium reaction supplies WOB. The steady torsional speed is the prescribed top speed throughout the string, while elastic twist supplies torque reactions. `MechanicalDynamicsMode.Disabled` advances only the synchronized clock, freezes all mechanical and bit-rock state, and ignores subsequent axial, rotational, load, and contact commands.
