@@ -40,6 +40,10 @@ public sealed class AnonymizedPlaybackCase
     public const double EstimatedBailsAndElevatorLength = 2.479;
     public const double SurfaceLineHydrostaticHeight = 24.0;
     public const double MinimumModeledTopOfStringElevation = 0.3;
+    // The source reports 0-0.03 m while the bit is at the rotary table after the pull out of hole. The
+    // reduced grid cannot resolve a bit that close to the table (0.001 m ends in
+    // HYDRAULIC_TRANSIENT_SUBSTEPS), so shallower readings are modelled as this depth.
+    public const double MinimumModeledBitDepth = 1.0;
     public const double MaximumModeledTopOfStringElevation = 48.0;
     internal const double BitContactClearanceTolerance = 0.75;
 

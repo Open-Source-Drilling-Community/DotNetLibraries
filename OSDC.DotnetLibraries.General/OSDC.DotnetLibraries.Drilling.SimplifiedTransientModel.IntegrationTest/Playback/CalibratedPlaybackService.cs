@@ -428,11 +428,12 @@ public sealed class CalibratedPlaybackService : IAsyncDisposable
 
     private EightInchRuntime CreateRuntime(PlaybackSample sample)
     {
-        double bitDepth = System.Math.Clamp(sample.BitDepth ?? 5.0, 0.0, 2190.0);
+        double bitDepth = System.Math.Clamp(
+            sample.BitDepth ?? 5.0, AnonymizedPlaybackCase.MinimumModeledBitDepth, 2190.0);
         double holeDepth = System.Math.Clamp(PlaybackHoleDepth(sample, bitDepth), bitDepth, 2190.0);
         if (holeDepth - bitDepth < 1.0e-3)
         {
-            bitDepth = System.Math.Max(0.0, holeDepth - 1.0e-3);
+            bitDepth = System.Math.Max(AnonymizedPlaybackCase.MinimumModeledBitDepth, holeDepth - 1.0e-3);
         }
         // BLOCKPOS is travelling-equipment position, not an unconditional pipe-top elevation:
         // top-drive, elevator, and in-slips configurations have different kinematics. Until the
@@ -706,7 +707,8 @@ public sealed class CalibratedPlaybackService : IAsyncDisposable
                 runtime.HydraulicGeometry.ActiveLength - before.Hydraulics.InternalLiquidLevelDepth,
                 0.0,
                 runtime.Specification.Initialization.ActiveStringLength);
-            double nextBitDepth = System.Math.Clamp(sample.BitDepth ?? measuredBitDepth, 0.0, 2190.0);
+            double nextBitDepth = System.Math.Clamp(
+                sample.BitDepth ?? measuredBitDepth, AnonymizedPlaybackCase.MinimumModeledBitDepth, 2190.0);
             double nextTopElevation = System.Math.Clamp(
                 (inferredActiveStringLength_ ?? nextBitDepth) - nextBitDepth,
                 AnonymizedPlaybackCase.MinimumModeledTopOfStringElevation,
