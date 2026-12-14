@@ -74,7 +74,27 @@ dotnet test .\OSDC.DotnetLibraries.General\OSDC.DotnetLibraries.Drilling.Rheolog
 
 `OSDC.DotnetLibraries.Drilling.RheologyDebug.csproj` references `General.Common` as a project, for stepping through from a consumer.
 
-Publishing: `.github/workflows/generate-pack-push-rheology.yml`, triggered by a `rheology-v<version>` tag or manually, with NuGet trusted publishing.
+## Publishing
+
+The `.github/workflows/generate-pack-push-rheology.yml` workflow is triggered by a
+`rheology-v<version>` tag or manually. It publishes through NuGet trusted
+publishing with a short-lived OIDC credential; no long-lived NuGet API key is
+required.
+
+Create a GitHub environment named `nuget`, then configure the NuGet.org trusted
+publishing policy with these GitHub Actions values:
+
+- Repository owner: `Open-Source-Drilling-Community`
+- Repository: `DotNetLibraries`
+- Workflow file: `generate-pack-push-rheology.yml`
+- Environment: `nuget`
+
+Restrict the policy scope to the package pattern
+`OSDC.DotnetLibraries.Drilling.Rheology`. Enable publishing new package versions
+and, for the first release of this package ID, publishing new packages. Set the
+GitHub Actions repository variable or secret `NUGET_USER` to the NuGet.org
+username that owns the trusted publishing policy; use the profile username, not
+an email address.
 
 ## Dependencies
 
