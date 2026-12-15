@@ -167,6 +167,26 @@ public abstract class RheologicalLaw : IRheologicalLaw
         return (order + 2) * ShearStressMoment(order, wallShearStress) / Math.Pow(wallShearStress, order + 1);
     }
 
+    /// <summary>
+    /// Nominal wall shear rate γ̇N [1/s] and wall shear rate γ̇w [1/s] at a wall shear stress τw &gt; τy, for the laminar
+    /// flow-curve solve, which needs both in every iteration. The moment order is 1 or 2; the caller guarantees it.
+    /// Laws whose closed form gives γ̇w on the way to γ̇N override it, so an iteration costs one power function.
+    /// </summary>
+    internal virtual double NominalAndWallShearRate(int order, double wallShearStress, out double wallShearRate)
+    {
+        wallShearRate = ShearRateAboveYield(wallShearStress);
+        return NominalShearRate(order, wallShearStress);
+    }
+
+    /// <summary>
+    /// Starting estimate of the wall shear stress τw [Pa] at a nominal wall shear rate γ̇N &gt; 0 [1/s] for the laminar
+    /// flow-curve solve; any positive value is safe, and a close one saves iterations. The default is τ(γ̇N).
+    /// </summary>
+    internal virtual double WallShearStressEstimate(int order, double nominalShearRate)
+    {
+        return ShearStressOfNonNegativeRate(nominalShearRate);
+    }
+
     /// <summary>Throws unless the moment order is 1 or 2.</summary>
     protected static void ValidateMomentOrder(int order)
     {

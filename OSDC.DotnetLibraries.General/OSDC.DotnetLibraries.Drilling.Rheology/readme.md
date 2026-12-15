@@ -13,6 +13,13 @@ Version `1.0.0` was the first stable release; `0.1.0-alpha` and `0.2.0` were pre
 
 Together they made a Robertson–Stiff laminar solve 2 to 5 times faster than in 1.0.0.
 
+**1.1.1** makes the exact laminar solve faster again, with no API change. The wall shear stresses agree with 1.1.0 to roundoff.
+- The Newton iteration starts from a power-law Rabinowitsch–Mooney estimate for the Robertson–Stiff and Herschel–Bulkley laws, instead of from the middle of a doubled bracket. This estimate is exact for Newtonian and power-law fluids.
+- Each iteration takes γ̇w from the same power function as γ̇N, so it needs one power function instead of two. The Herschel–Bulkley `NominalShearRate` also no longer calls a power function for τw^(k+1).
+- The solve stops once the Newton step is below 1e-12 of τw − τy, since one more step would change it by less than roundoff. It still stops earlier if the relative γ̇N residual falls below 1e-15.
+
+In NORCE Models' `FrictionModelCostBenchmarks`, a Robertson–Stiff laminar solve through `Evaluate` now costs the same as Models' own Newton solver, 250–330 ns. With 1.1.0 it was about 40 % slower. The Herschel–Bulkley all-regime friction call costs 25–40 % less than with 1.1.0.
+
 ## Contents
 
 ### Rheological laws (`IRheologicalLaw`)
@@ -40,7 +47,7 @@ The Herschel–Bulkley family and Robertson–Stiff have closed-form inverses an
 
 The wall shear stress τw as a function of the nominal wall shear rate γ̇N (8v/D in a pipe, 12v/Dh in the narrow slot that represents an annulus, Dh = Do − Di). The relation does not depend on the conduit size, so one curve per law and shape serves every conduit.
 
-- `ExactLaminarFlowCurve`: Rabinowitsch–Mooney, pipe γ̇N = 4·I₂/τw³, slot γ̇N = 3·I₁/τw², exact for every law. n′ = 1/(c·γ̇w/γ̇N − (c − 1)), c = 4 (pipe) or 3 (slot).
+- `ExactLaminarFlowCurve`: Rabinowitsch–Mooney, pipe γ̇N = 4·I₂/τw³, slot γ̇N = 3·I₁/τw², exact for every law. n′ = 1/(c·γ̇w/γ̇N − (c − 1)), c = 4 (pipe) or 3 (slot). The inverse is solved for τw − τy by a safeguarded Newton iteration, which starts from a power-law estimate for the Robertson–Stiff and Herschel–Bulkley laws. It stops when the relative residual in γ̇N falls below 1e-15 or the Newton step falls below 1e-12 of τw − τy.
 - `TabulatedLaminarFlowCurve`: built once from the exact curve on a logarithmic grid (default 1e-6 to 1e6 1/s, 20 points per decade), monotone cubic Hermite in ln(τw − τy) against ln γ̇N, with power-law tails beyond the grid. For repeated evaluation.
 
 At γ̇N = 0 the wall stress is 0; the limit γ̇N → 0⁺ is τy.

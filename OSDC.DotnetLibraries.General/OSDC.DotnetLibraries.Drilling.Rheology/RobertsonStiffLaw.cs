@@ -137,7 +137,30 @@ public sealed class RobertsonStiffLaw : RheologicalLaw
         {
             return 0.0;
         }
+        return NominalShearRateAboveYield(order, wallShearStress, Math.Pow(wallShearStress / A, 1.0 / B));
+    }
+
+    /// <summary>One power function gives U, hence both γ̇w = U − C and the closed-form γ̇N.</summary>
+    internal override double NominalAndWallShearRate(int order, double wallShearStress, out double wallShearRate)
+    {
         double u = Math.Pow(wallShearStress / A, 1.0 / B);
+        wallShearRate = Math.Max(0.0, u - C);
+        return NominalShearRateAboveYield(order, wallShearStress, u);
+    }
+
+    /// <summary>
+    /// Power-law Rabinowitsch–Mooney estimate with a yield correction: γ̇w ≈ ((k + 1) + 1/B)/(k + 2)·γ̇N + C/((k + 1)·B),
+    /// then τw = A·(γ̇w + C)^B. It is exact for the Newtonian and power-law cases (C = 0).
+    /// </summary>
+    internal override double WallShearStressEstimate(int order, double nominalShearRate)
+    {
+        double wallRate = (order + 1.0 + 1.0 / B) / (order + 2.0) * nominalShearRate + C / ((order + 1.0) * B);
+        return A * Math.Pow(wallRate + C, B);
+    }
+
+    // γ̇N at τw > τy from U = (τw/A)^(1/B)
+    private double NominalShearRateAboveYield(int order, double wallShearStress, double u)
+    {
         if (u - C < 0.01 * C)
         {
             return base.NominalShearRate(order, wallShearStress);

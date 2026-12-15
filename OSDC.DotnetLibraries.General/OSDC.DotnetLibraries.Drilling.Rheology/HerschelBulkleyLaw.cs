@@ -92,6 +92,49 @@ public class HerschelBulkleyLaw : RheologicalLaw
     }
 
     /// <inheritdoc/>
+    /// <remarks>The closed-form moment divided by τw^(k+1), with the power of τw written as a product.</remarks>
+    public override double NominalShearRate(int order, double wallShearStress)
+    {
+        ValidateMomentOrder(order);
+        if (double.IsNaN(wallShearStress) || wallShearStress < 0.0)
+        {
+            return Numeric.UNDEF_DOUBLE;
+        }
+        if (wallShearStress <= YieldStress)
+        {
+            return 0.0;
+        }
+        return NominalAndWallShearRate(order, wallShearStress, out _);
+    }
+
+    /// <summary>The wall shear rate (s/K)^(1/n), s = τw − τy, is the power function the moment needs, so one gives both.</summary>
+    internal override double NominalAndWallShearRate(int order, double wallShearStress, out double wallShearRate)
+    {
+        double m = 1.0 / FlowBehaviourIndex;
+        double s = wallShearStress - YieldStress;
+        double ty = YieldStress;
+        wallShearRate = Math.Pow(s / Consistency, m);
+        double ratio = s / wallShearStress;
+        double yieldRatio = ty / wallShearStress;
+        // (k + 2)·I_k / τw^(k+1) with I_k = s·γ̇w·(...), as in ShearStressMoment
+        if (order == 1)
+        {
+            return 3.0 * wallShearRate * ratio * (ratio / (m + 2.0) + yieldRatio / (m + 1.0));
+        }
+        return 4.0 * wallShearRate * ratio * (ratio * ratio / (m + 3.0) + 2.0 * yieldRatio * ratio / (m + 2.0) + yieldRatio * yieldRatio / (m + 1.0));
+    }
+
+    /// <summary>
+    /// τw ≈ (k + 2)/(k + 1)·τy + K·(((k + 1) + 1/n)/(k + 2)·γ̇N)^n: exact for the power law and the Buckingham asymptote of a
+    /// Bingham plastic at high rates.
+    /// </summary>
+    internal override double WallShearStressEstimate(int order, double nominalShearRate)
+    {
+        double wallRate = (order + 1.0 + 1.0 / FlowBehaviourIndex) / (order + 2.0) * nominalShearRate;
+        return (order + 2.0) / (order + 1.0) * YieldStress + Consistency * Math.Pow(wallRate, FlowBehaviourIndex);
+    }
+
+    /// <inheritdoc/>
     public override string ToString()
     {
         return $"Herschel–Bulkley(τy = {YieldStress} Pa, K = {Consistency} Pa·s^n, n = {FlowBehaviourIndex})";

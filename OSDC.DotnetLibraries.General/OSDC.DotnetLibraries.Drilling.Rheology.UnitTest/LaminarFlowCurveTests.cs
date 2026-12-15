@@ -179,6 +179,51 @@ public class LaminarFlowCurveTests
         }
     }
 
+    /// <summary>A law seen only through the interface, so the flow curve cannot use a law's internal fast path.</summary>
+    private sealed class InterfaceOnlyLaw : IRheologicalLaw
+    {
+        private readonly IRheologicalLaw _inner;
+        public InterfaceOnlyLaw(IRheologicalLaw inner) => _inner = inner;
+        public double YieldStress => _inner.YieldStress;
+        public double ShearStress(double shearRate) => _inner.ShearStress(shearRate);
+        public double ShearStressDerivative(double shearRate) => _inner.ShearStressDerivative(shearRate);
+        public double ApparentViscosity(double shearRate) => _inner.ApparentViscosity(shearRate);
+        public double ShearRate(double shearStress) => _inner.ShearRate(shearStress);
+        public double ShearStressMoment(int order, double wallShearStress) => _inner.ShearStressMoment(order, wallShearStress);
+    }
+
+    [TestCaseSource(nameof(LawsAndShapes))]
+    public void SolveIsAccurateOverSixteenDecadesWithAndWithoutTheFastPath(IRheologicalLaw law, ConduitShape shape)
+    {
+        double c = shape == ConduitShape.Pipe ? 4.0 : 3.0;
+        bool numerical = law is QuemadaLaw; // numerical moments, accurate to about 1e-12
+        double low = numerical ? -4.0 : -8.0;
+        double high = numerical ? 6.0 : 8.0;
+        foreach (IRheologicalLaw variant in new[] { law, new InterfaceOnlyLaw(law) })
+        {
+            var curve = new ExactLaminarFlowCurve(variant, shape);
+            for (double exponent = low; exponent <= high; exponent += 0.25)
+            {
+                double rate = Math.Pow(10.0, exponent);
+                LaminarFlowCurvePoint point = curve.Evaluate(rate);
+                double tauW = point.WallShearStress;
+                double nPrime = point.FlowBehaviourIndex;
+                string where = $"{variant.GetType().Name}, γ̇N = {rate}: τw = {tauW}, n′ = {nPrime}";
+                Assert.That(double.IsFinite(tauW) && tauW > law.YieldStress, where);
+                Assert.That(nPrime > 0.0, where);
+                // The relative stress error that the γ̇N residual implies, d ln τw = n′·d ln γ̇N. The residual itself is not a fair
+                // measure close to the plug: there γ̇N(τw) jitters by up to ~1e-12 between neighbouring doubles of τw (the
+                // Robertson–Stiff closed form cancels, and below γ̇w = C/100 the moment is numerical), while τw is still exact.
+                bool numericalHere = numerical || (law is RobertsonStiffLaw robertsonStiff && law.ShearRate(tauW) < 0.01 * robertsonStiff.C);
+                double stressError = Math.Abs(curve.NominalShearRate(tauW) - rate) / rate * nPrime;
+                Assert.That(stressError, Is.LessThanOrEqualTo(numericalHere ? 1e-11 : 1e-13), where);
+                // n′ is that of the solved stress
+                double expected = 1.0 / (c * law.ShearRate(tauW) / rate - (c - 1.0));
+                Assert.That(nPrime, Is.EqualTo(expected).Within(1e-9 * expected), where);
+            }
+        }
+    }
+
     [Test]
     public void AWallStressBeyondTheDoubleRangeIsUndefined()
     {
