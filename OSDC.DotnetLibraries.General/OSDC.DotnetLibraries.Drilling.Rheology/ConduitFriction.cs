@@ -249,9 +249,10 @@ public static class ConduitFriction
         }
         double speed = Math.Abs(meanVelocity);
         double rate = Math.Abs(nominalShearRate);
-        double laminarStress = flowCurve.WallShearStress(rate);
+        LaminarFlowCurvePoint laminar = flowCurve.Evaluate(rate);
+        double laminarStress = laminar.WallShearStress;
         double laminarGradient = 4.0 * laminarStress / dh;
-        double flowBehaviourIndex = flowCurve.FlowBehaviourIndex(rate);
+        double flowBehaviourIndex = laminar.FlowBehaviourIndex;
         double reynolds = MetznerReedReynoldsNumber(conduit.Shape, density, speed, laminarStress);
         double gradient = NonLaminarPressureGradient(laminarGradient, reynolds, flowBehaviourIndex, dh, density, speed,
             roughness / dh, out FlowRegime regime);

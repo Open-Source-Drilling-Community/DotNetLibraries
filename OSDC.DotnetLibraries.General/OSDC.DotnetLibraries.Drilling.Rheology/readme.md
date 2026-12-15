@@ -4,7 +4,14 @@ Drilling-fluid rheology and frictional pressure losses in pipes and annuli. SI u
 
 The package is shared by `Simulator4nDOF` and NORCE `Models`. It brings together the commonlib `NORCE.RheologicalModel` corrections of December 2026 and the NORCE Models extensions (Reed–Pilehvari roughness, interpolation between fits).
 
-Version `0.x` is a pre-release for review; the API may change before `1.0.0`.
+Version `1.0.0` was the first stable release; `0.1.0-alpha` and `0.2.0` were pre-releases for review.
+
+**1.1.0** makes the exact laminar solution faster, with unchanged results:
+- `ILaminarFlowCurve.Evaluate` returns τw and n′ from one solve. Calling `WallShearStress` and then `FlowBehaviourIndex` solves twice.
+- `IRheologicalLaw.NominalShearRate` gives γ̇N(τw) directly. Robertson–Stiff overrides it with a closed form that needs one power function per iteration of the flow-curve solve instead of seven.
+- `ConduitFriction.Evaluate` uses both.
+
+Together they made a Robertson–Stiff laminar solve 2 to 5 times faster than in 1.0.0.
 
 ## Contents
 
@@ -19,9 +26,9 @@ Version `0.x` is a pre-release for review; the API may change before `1.0.0`.
 | `RobertsonStiffLaw` | τ = A·(γ̇ + C)^B, τy = A·C^B | A > 0, B > 0, C ≥ 0 |
 | `QuemadaLaw` | τ = η∞·γ̇·((1 + x)/(χ + x))², x = (γ̇/γ̇c)^p | η∞ > 0, γ̇c > 0, χ ≥ 0, monotone τ |
 
-Each law gives `ShearStress`, `ShearStressDerivative`, `ApparentViscosity`, `YieldStress`, the inverse `ShearRate`, and the Rabinowitsch–Mooney moments `ShearStressMoment` used by the laminar solutions. τ is odd in γ̇. Constructors reject invalid parameters with `ArgumentOutOfRangeException`; a yield stress below zero by no more than `Numeric.DOUBLE_ACCURACY` (fitting roundoff) is taken as zero.
+Each law gives `ShearStress`, `ShearStressDerivative`, `ApparentViscosity`, `YieldStress`, the inverse `ShearRate`, the Rabinowitsch–Mooney moments `ShearStressMoment`, and the nominal wall shear rate `NominalShearRate` = (k + 2)·I_k/τw^(k+1) that the laminar solutions evaluate. τ is odd in γ̇. Constructors reject invalid parameters with `ArgumentOutOfRangeException`; a yield stress below zero by no more than `Numeric.DOUBLE_ACCURACY` (fitting roundoff) is taken as zero.
 
-The Herschel–Bulkley family and Robertson–Stiff have closed-form inverses and moments. Quemada uses a safeguarded Newton inverse and adaptive Gauss–Kronrod moments.
+The Herschel–Bulkley family and Robertson–Stiff have closed-form inverses and moments, and Robertson–Stiff also a closed-form `NominalShearRate`. Close to the plug limit (γ̇w < C/100) Robertson–Stiff falls back to the numerical moment, since the closed-form terms nearly cancel there. Quemada uses a safeguarded Newton inverse and adaptive Gauss–Kronrod moments.
 
 ### Fits from the DrillingFluid microservice
 
@@ -37,6 +44,8 @@ The wall shear stress τw as a function of the nominal wall shear rate γ̇N (8v
 - `TabulatedLaminarFlowCurve`: built once from the exact curve on a logarithmic grid (default 1e-6 to 1e6 1/s, 20 points per decade), monotone cubic Hermite in ln(τw − τy) against ln γ̇N, with power-law tails beyond the grid. For repeated evaluation.
 
 At γ̇N = 0 the wall stress is 0; the limit γ̇N → 0⁺ is τy.
+
+When both τw and n′ are needed, call `Evaluate(γ̇N)`, which returns a `LaminarFlowCurvePoint`. The exact curve then solves once and the tabulated curve interpolates once.
 
 ### Friction (`ConduitFriction`)
 

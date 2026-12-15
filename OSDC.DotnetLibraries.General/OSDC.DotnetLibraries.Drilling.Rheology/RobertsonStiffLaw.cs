@@ -119,6 +119,35 @@ public sealed class RobertsonStiffLaw : RheologicalLaw
         return Math.Pow(A, order + 1) * B * (first - second);
     }
 
+    /// <summary>
+    /// Closed-form nominal wall shear rate, the moment formula divided by τw^(k+1): with U = C + γ̇w = (τw/A)^(1/B),
+    /// r = τy/τw and β = B(k + 1), γ̇N = (k + 2)·B·((U − C·r^(k+1))/(β + 1) − C·(1 − r^(k+1))/β).
+    /// It uses r^(1/B) = C/U, so one power function replaces the seven of the moment route; the flow-curve solve calls it in
+    /// every iteration. Close to the plug limit (γ̇w &lt; C/100) the terms nearly cancel and the numerical moment is used, as in
+    /// <see cref="ShearStressMoment"/>.
+    /// </summary>
+    public override double NominalShearRate(int order, double wallShearStress)
+    {
+        ValidateMomentOrder(order);
+        if (double.IsNaN(wallShearStress) || wallShearStress < 0.0)
+        {
+            return Numeric.UNDEF_DOUBLE;
+        }
+        if (wallShearStress <= YieldStress)
+        {
+            return 0.0;
+        }
+        double u = Math.Pow(wallShearStress / A, 1.0 / B);
+        if (u - C < 0.01 * C)
+        {
+            return base.NominalShearRate(order, wallShearStress);
+        }
+        double r = YieldStress / wallShearStress;
+        double rPower = order == 2 ? r * r * r : r * r;
+        double beta = B * (order + 1);
+        return (order + 2) * B * ((u - C * rPower) / (beta + 1.0) - C * (1.0 - rPower) / beta);
+    }
+
     /// <inheritdoc/>
     public override string ToString()
     {

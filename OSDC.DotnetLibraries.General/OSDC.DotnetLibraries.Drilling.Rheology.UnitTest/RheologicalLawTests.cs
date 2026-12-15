@@ -119,6 +119,25 @@ public class RheologicalLawTests
         }
     }
 
+    [TestCaseSource(nameof(Laws))]
+    public void NominalShearRateIsTheRabinowitschMooneyRelationOfTheNumericalMoment(IRheologicalLaw law)
+    {
+        // the reference is (k + 2)·I_k/τw^(k+1) with the numerical moment; 0.31 and 0.5 put Robertson–Stiff C = 30
+        // just above and below its closed-form switch at γ̇w = C/100
+        var numerical = new NumericalCopy(law);
+        foreach (int order in new[] { 1, 2 })
+        {
+            foreach (double rate in new[] { 1e-3, 0.1, 0.31, 0.5, 1.0, 10.0, 300.0, 5000.0 })
+            {
+                double tauW = law.ShearStress(rate);
+                double expected = (order + 2) * numerical.ShearStressMoment(order, tauW) / Math.Pow(tauW, order + 1);
+                Assert.That(law.NominalShearRate(order, tauW), Is.EqualTo(expected).Within(1e-8).Percent, $"k = {order}, γ̇w = {rate}");
+            }
+            Assert.That(law.NominalShearRate(order, 0.5 * law.YieldStress), Is.EqualTo(0.0));
+            Assert.That(law.NominalShearRate(order, double.NaN), Is.NaN);
+        }
+    }
+
     [Test]
     public void HerschelBulkleyMomentsMatchTheDefinition()
     {

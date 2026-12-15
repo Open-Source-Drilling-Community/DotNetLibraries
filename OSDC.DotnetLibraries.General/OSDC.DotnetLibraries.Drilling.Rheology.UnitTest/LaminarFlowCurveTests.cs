@@ -18,6 +18,24 @@ public class LaminarFlowCurveTests
         }
     }
 
+    [TestCaseSource(nameof(LawsAndShapes))]
+    public void EvaluateEqualsTheSeparateCalls(IRheologicalLaw law, ConduitShape shape)
+    {
+        var curves = new ILaminarFlowCurve[] { new ExactLaminarFlowCurve(law, shape), new TabulatedLaminarFlowCurve(law, shape) };
+        foreach (ILaminarFlowCurve curve in curves)
+        {
+            foreach (double rate in NominalRates.Concat(new[] { 0.0 }).SelectMany(r => new[] { r, -r }))
+            {
+                LaminarFlowCurvePoint point = curve.Evaluate(rate);
+                Assert.That(point.WallShearStress, Is.EqualTo(curve.WallShearStress(rate)), $"{curve.GetType().Name}, γ̇N = {rate}");
+                Assert.That(point.FlowBehaviourIndex, Is.EqualTo(curve.FlowBehaviourIndex(rate)), $"{curve.GetType().Name}, γ̇N = {rate}");
+            }
+            LaminarFlowCurvePoint undefined = curve.Evaluate(double.NaN);
+            Assert.That(undefined.WallShearStress, Is.NaN);
+            Assert.That(undefined.FlowBehaviourIndex, Is.NaN);
+        }
+    }
+
     [Test]
     public void NewtonianPipeIsHagenPoiseuille()
     {

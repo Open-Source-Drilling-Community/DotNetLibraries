@@ -1,3 +1,5 @@
+using OSDC.DotnetLibraries.General.Common;
+
 namespace OSDC.DotnetLibraries.Drilling.Rheology;
 
 /// <summary>
@@ -36,4 +38,22 @@ public interface IRheologicalLaw
     /// Zero for τw ≤ τy. Defined for τw ≥ 0.
     /// </summary>
     double ShearStressMoment(int order, double wallShearStress);
+
+    /// <summary>
+    /// Nominal wall shear rate γ̇N = (k + 2)·I_k(τw)/τw^(k+1) [1/s] at the wall shear stress τw [Pa], by the Rabinowitsch–Mooney
+    /// relation for k = 1 (narrow slot, 12v/Dh) or k = 2 (pipe, 8v/D). Zero for τw ≤ τy. Defined for τw ≥ 0.
+    /// Laws with a cheaper closed form than the moment override it; <see cref="ExactLaminarFlowCurve"/> evaluates it in every iteration.
+    /// </summary>
+    double NominalShearRate(int order, double wallShearStress)
+    {
+        if (double.IsNaN(wallShearStress) || wallShearStress < 0.0)
+        {
+            return Numeric.UNDEF_DOUBLE;
+        }
+        if (wallShearStress <= YieldStress)
+        {
+            return 0.0;
+        }
+        return (order + 2) * ShearStressMoment(order, wallShearStress) / Math.Pow(wallShearStress, order + 1);
+    }
 }

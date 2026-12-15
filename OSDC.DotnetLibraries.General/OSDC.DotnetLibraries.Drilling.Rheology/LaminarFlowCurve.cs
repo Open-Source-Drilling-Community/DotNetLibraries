@@ -28,11 +28,24 @@ public interface ILaminarFlowCurve
 
     /// <summary>Local flow-behaviour index n′ = d ln τw / d ln γ̇N [-] at the nominal wall shear rate γ̇N [1/s].</summary>
     double FlowBehaviourIndex(double nominalShearRate);
+
+    /// <summary>
+    /// <see cref="WallShearStress"/> and <see cref="FlowBehaviourIndex"/> at the nominal wall shear rate γ̇N [1/s] together.
+    /// Use it when both are needed: the exact and tabulated curves then solve or interpolate once instead of twice.
+    /// </summary>
+    LaminarFlowCurvePoint Evaluate(double nominalShearRate) =>
+        new(WallShearStress(nominalShearRate), FlowBehaviourIndex(nominalShearRate));
 }
+
+/// <summary>A point of a laminar flow curve.</summary>
+/// <param name="WallShearStress">Wall shear stress τw [Pa], with the sign of the nominal wall shear rate.</param>
+/// <param name="FlowBehaviourIndex">Local flow-behaviour index n′ = d ln τw / d ln γ̇N [-].</param>
+public readonly record struct LaminarFlowCurvePoint(double WallShearStress, double FlowBehaviourIndex);
 
 /// <summary>
 /// Exact laminar flow curve by the Rabinowitsch–Mooney relations, for any law:
-/// pipe γ̇N = 4·I₂/τw³, slot γ̇N = 3·I₁/τw², with I_k the law's <see cref="IRheologicalLaw.ShearStressMoment"/>.
+/// pipe γ̇N = 4·I₂/τw³, slot γ̇N = 3·I₁/τw², with I_k the law's <see cref="IRheologicalLaw.ShearStressMoment"/>,
+/// evaluated through the law's <see cref="IRheologicalLaw.NominalShearRate"/>.
 /// The inverse is solved for the excess s = τw − τy by Newton's method with the analytic derivative
 /// dγ̇N/dτw = (c·γ̇w − (c − 1)·γ̇N)/τw (c = 4 pipe, 3 slot), safeguarded by bisection. n′ = 1/(c·γ̇w/γ̇N − (c − 1)).
 /// </summary>
@@ -100,6 +113,24 @@ public sealed class ExactLaminarFlowCurve : ILaminarFlowCurve
         }
         double stress = Law.YieldStress + SolveExcess(rate);
         return FlowBehaviourIndexAt(stress, rate);
+    }
+
+    /// <inheritdoc/>
+    /// <remarks>One solve: n′ comes from the solved wall shear stress, so this costs half of the two separate calls.</remarks>
+    public LaminarFlowCurvePoint Evaluate(double nominalShearRate)
+    {
+        if (double.IsNaN(nominalShearRate))
+        {
+            return new LaminarFlowCurvePoint(Numeric.UNDEF_DOUBLE, Numeric.UNDEF_DOUBLE);
+        }
+        if (nominalShearRate == 0.0)
+        {
+            return new LaminarFlowCurvePoint(0.0, FlowBehaviourIndex(0.0));
+        }
+        double rate = Math.Abs(nominalShearRate);
+        double stress = Law.YieldStress + SolveExcess(rate);
+        double flowBehaviourIndex = FlowBehaviourIndexAt(stress, rate);
+        return new LaminarFlowCurvePoint(nominalShearRate < 0.0 ? -stress : stress, flowBehaviourIndex);
     }
 
     /// <summary>n′ at a wall stress τw and the matching nominal rate γ̇N.</summary>
@@ -170,8 +201,7 @@ public sealed class ExactLaminarFlowCurve : ILaminarFlowCurve
         {
             return 0.0;
         }
-        double moment = Law.ShearStressMoment(_order, wallShearStress);
-        return _c * moment / Math.Pow(wallShearStress, _order + 1);
+        return Law.NominalShearRate(_order, wallShearStress);
     }
 }
 
@@ -254,7 +284,7 @@ public sealed class TabulatedLaminarFlowCurve : ILaminarFlowCurve
         {
             return 0.0;
         }
-        Evaluate(Math.Log(Math.Abs(nominalShearRate)), out double logExcess, out _);
+        Interpolate(Math.Log(Math.Abs(nominalShearRate)), out double logExcess, out _);
         double stress = Law.YieldStress + Math.Exp(logExcess);
         return nominalShearRate < 0.0 ? -stress : stress;
     }
@@ -271,12 +301,30 @@ public sealed class TabulatedLaminarFlowCurve : ILaminarFlowCurve
         {
             return Law.YieldStress > 0.0 ? 0.0 : _slope[0];
         }
-        Evaluate(Math.Log(rate), out double logExcess, out double slope);
+        Interpolate(Math.Log(rate), out double logExcess, out double slope);
         double excess = Math.Exp(logExcess);
         return excess / (Law.YieldStress + excess) * slope;
     }
 
-    private void Evaluate(double logRate, out double logExcess, out double slope)
+    /// <inheritdoc/>
+    /// <remarks>One interpolation gives both.</remarks>
+    public LaminarFlowCurvePoint Evaluate(double nominalShearRate)
+    {
+        if (double.IsNaN(nominalShearRate))
+        {
+            return new LaminarFlowCurvePoint(Numeric.UNDEF_DOUBLE, Numeric.UNDEF_DOUBLE);
+        }
+        if (nominalShearRate == 0.0)
+        {
+            return new LaminarFlowCurvePoint(0.0, FlowBehaviourIndex(0.0));
+        }
+        Interpolate(Math.Log(Math.Abs(nominalShearRate)), out double logExcess, out double slope);
+        double excess = Math.Exp(logExcess);
+        double stress = Law.YieldStress + excess;
+        return new LaminarFlowCurvePoint(nominalShearRate < 0.0 ? -stress : stress, excess / stress * slope);
+    }
+
+    private void Interpolate(double logRate, out double logExcess, out double slope)
     {
         int last = _logRate.Length - 1;
         if (logRate <= _logRate[0])

@@ -152,6 +152,21 @@ public abstract class RheologicalLaw : IRheologicalLaw
         return wallRate * integral / power;
     }
 
+    /// <inheritdoc/>
+    public virtual double NominalShearRate(int order, double wallShearStress)
+    {
+        ValidateMomentOrder(order);
+        if (double.IsNaN(wallShearStress) || wallShearStress < 0.0)
+        {
+            return Numeric.UNDEF_DOUBLE;
+        }
+        if (wallShearStress <= YieldStress)
+        {
+            return 0.0;
+        }
+        return (order + 2) * ShearStressMoment(order, wallShearStress) / Math.Pow(wallShearStress, order + 1);
+    }
+
     /// <summary>Throws unless the moment order is 1 or 2.</summary>
     protected static void ValidateMomentOrder(int order)
     {
