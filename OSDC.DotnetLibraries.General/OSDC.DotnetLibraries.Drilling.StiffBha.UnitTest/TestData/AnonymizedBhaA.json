@@ -1,0 +1,436 @@
+{
+  "name": "BHA-A (anonymized 8.5 in rotary steerable BHA)",
+  "notes": "Anonymized description of a 8.5 in directional BHA: vendor, product, serial number, job, rig, field and well identifiers removed; components renamed generically. Lengths, diameters and masses per metre are taken from a run tally and converted to SI. Positions of stabilizer blades and wear bands inside multi-feature components are ASSUMED (the tally gives gauges, not positions). Only 120 m of drill pipe above the heavy-weight pipe is kept. Connection upsets and tool joints are not modelled.",
+  "bitDiameter": 0.2159,
+  "components": [
+    {
+      "name": "Bit",
+      "length": 0.34,
+      "outerDiameter": 0.1651,
+      "innerDiameter": 0.0635,
+      "massPerLength": 156.59,
+      "contactRings": []
+    },
+    {
+      "name": "Steerable module",
+      "length": 12.33,
+      "outerDiameter": 0.17145,
+      "innerDiameter": 0.11714,
+      "massPerLength": 136.07,
+      "contactRings": [
+        {
+          "name": "Lower stabilizer",
+          "distanceFromBottom": 3.0,
+          "diameter": 0.1905
+        },
+        {
+          "name": "Pad gauge",
+          "distanceFromBottom": 6.0,
+          "diameter": 0.20955
+        },
+        {
+          "name": "Upper stabilizer",
+          "distanceFromBottom": 11.5,
+          "diameter": 0.21272
+        }
+      ]
+    },
+    {
+      "name": "Collar",
+      "length": 2.66,
+      "outerDiameter": 0.17145,
+      "innerDiameter": 0.07938,
+      "massPerLength": 153.87,
+      "contactRings": []
+    },
+    {
+      "name": "Stabilizer sub",
+      "length": 0.67,
+      "outerDiameter": 0.17145,
+      "innerDiameter": 0.0762,
+      "massPerLength": 181.55,
+      "contactRings": [
+        {
+          "name": "Stabilizer",
+          "distanceFromBottom": 0.335,
+          "diameter": 0.21272
+        }
+      ]
+    },
+    {
+      "name": "Measurement collar 1",
+      "length": 5.72,
+      "outerDiameter": 0.17145,
+      "innerDiameter": 0.04877,
+      "massPerLength": 135.03,
+      "contactRings": [
+        {
+          "name": "Wear band",
+          "distanceFromBottom": 1.0,
+          "diameter": 0.18872
+        },
+        {
+          "name": "Wear band",
+          "distanceFromBottom": 2.86,
+          "diameter": 0.18872
+        },
+        {
+          "name": "Wear band",
+          "distanceFromBottom": 4.7,
+          "diameter": 0.18872
+        }
+      ]
+    },
+    {
+      "name": "Crossover",
+      "length": 0.84,
+      "outerDiameter": 0.17145,
+      "innerDiameter": 0.05055,
+      "massPerLength": 140.18,
+      "contactRings": []
+    },
+    {
+      "name": "Stabilized module 1",
+      "length": 1.06,
+      "outerDiameter": 0.17145,
+      "innerDiameter": 0.04369,
+      "massPerLength": 169.71,
+      "contactRings": [
+        {
+          "name": "Stabilizer",
+          "distanceFromBottom": 0.53,
+          "diameter": 0.21272
+        }
+      ]
+    },
+    {
+      "name": "Logging module",
+      "length": 4.72,
+      "outerDiameter": 0.18415,
+      "innerDiameter": 0.09164,
+      "massPerLength": 192.52,
+      "contactRings": [
+        {
+          "name": "Stabilizer",
+          "distanceFromBottom": 0.7,
+          "diameter": 0.20955
+        },
+        {
+          "name": "Stabilizer",
+          "distanceFromBottom": 4.0,
+          "diameter": 0.20955
+        }
+      ]
+    },
+    {
+      "name": "Battery module 1",
+      "length": 2.51,
+      "outerDiameter": 0.17145,
+      "innerDiameter": 0.04559,
+      "massPerLength": 126.86,
+      "contactRings": []
+    },
+    {
+      "name": "Crossover",
+      "length": 0.57,
+      "outerDiameter": 0.17145,
+      "innerDiameter": 0.04674,
+      "massPerLength": 146.34,
+      "contactRings": []
+    },
+    {
+      "name": "Stabilizer",
+      "length": 0.68,
+      "outerDiameter": 0.17145,
+      "innerDiameter": 0.04877,
+      "massPerLength": 166.81,
+      "contactRings": [
+        {
+          "name": "Stabilizer",
+          "distanceFromBottom": 0.34,
+          "diameter": 0.21272
+        }
+      ]
+    },
+    {
+      "name": "Measurement collar 2",
+      "length": 5.73,
+      "outerDiameter": 0.17145,
+      "innerDiameter": 0.04877,
+      "massPerLength": 135.03,
+      "contactRings": [
+        {
+          "name": "Wear band",
+          "distanceFromBottom": 1.0,
+          "diameter": 0.18872
+        },
+        {
+          "name": "Wear band",
+          "distanceFromBottom": 2.86,
+          "diameter": 0.18872
+        },
+        {
+          "name": "Wear band",
+          "distanceFromBottom": 4.7,
+          "diameter": 0.18872
+        }
+      ]
+    },
+    {
+      "name": "Crossover",
+      "length": 0.83,
+      "outerDiameter": 0.17145,
+      "innerDiameter": 0.05055,
+      "massPerLength": 140.18,
+      "contactRings": []
+    },
+    {
+      "name": "Sensor module",
+      "length": 4.06,
+      "outerDiameter": 0.17302,
+      "innerDiameter": 0.04623,
+      "massPerLength": 136.27,
+      "contactRings": [
+        {
+          "name": "Wear band",
+          "distanceFromBottom": 2.03,
+          "diameter": 0.18491
+        }
+      ]
+    },
+    {
+      "name": "Stabilized module 2",
+      "length": 1.03,
+      "outerDiameter": 0.17145,
+      "innerDiameter": 0.04369,
+      "massPerLength": 169.71,
+      "contactRings": [
+        {
+          "name": "Stabilizer",
+          "distanceFromBottom": 0.515,
+          "diameter": 0.21272
+        }
+      ]
+    },
+    {
+      "name": "Measurement module",
+      "length": 7.2,
+      "outerDiameter": 0.17678,
+      "innerDiameter": 0.04956,
+      "massPerLength": 147.74,
+      "contactRings": [
+        {
+          "name": "Wear band",
+          "distanceFromBottom": 0.8,
+          "diameter": 0.18847
+        },
+        {
+          "name": "Wear band",
+          "distanceFromBottom": 3.6,
+          "diameter": 0.18847
+        },
+        {
+          "name": "Wear band",
+          "distanceFromBottom": 6.4,
+          "diameter": 0.18847
+        }
+      ]
+    },
+    {
+      "name": "Battery module 2",
+      "length": 2.51,
+      "outerDiameter": 0.17145,
+      "innerDiameter": 0.04559,
+      "massPerLength": 126.86,
+      "contactRings": []
+    },
+    {
+      "name": "Stabilized module 3",
+      "length": 1.09,
+      "outerDiameter": 0.17145,
+      "innerDiameter": 0.04369,
+      "massPerLength": 169.71,
+      "contactRings": [
+        {
+          "name": "Stabilizer",
+          "distanceFromBottom": 0.545,
+          "diameter": 0.21272
+        }
+      ]
+    },
+    {
+      "name": "Battery module 3",
+      "length": 2.52,
+      "outerDiameter": 0.17145,
+      "innerDiameter": 0.04559,
+      "massPerLength": 126.86,
+      "contactRings": []
+    },
+    {
+      "name": "Generator module",
+      "length": 2.57,
+      "outerDiameter": 0.17145,
+      "innerDiameter": 0.03965,
+      "massPerLength": 132.83,
+      "contactRings": [
+        {
+          "name": "Wear band",
+          "distanceFromBottom": 1.285,
+          "diameter": 0.18847
+        }
+      ]
+    },
+    {
+      "name": "Pulser module",
+      "length": 3.5,
+      "outerDiameter": 0.17145,
+      "innerDiameter": 0.04567,
+      "massPerLength": 123.26,
+      "contactRings": [
+        {
+          "name": "Wear band",
+          "distanceFromBottom": 1.75,
+          "diameter": 0.18847
+        }
+      ]
+    },
+    {
+      "name": "Crossover",
+      "length": 0.55,
+      "outerDiameter": 0.17145,
+      "innerDiameter": 0.0762,
+      "massPerLength": 145.63,
+      "contactRings": []
+    },
+    {
+      "name": "In-line stabilizer",
+      "length": 0.63,
+      "outerDiameter": 0.17145,
+      "innerDiameter": 0.0762,
+      "massPerLength": 145.63,
+      "contactRings": [
+        {
+          "name": "Stabilizer",
+          "distanceFromBottom": 0.315,
+          "diameter": 0.21272
+        }
+      ]
+    },
+    {
+      "name": "Jet module",
+      "length": 4.89,
+      "outerDiameter": 0.17145,
+      "innerDiameter": 0.03965,
+      "massPerLength": 132.83,
+      "contactRings": [
+        {
+          "name": "Wear band",
+          "distanceFromBottom": 2.445,
+          "diameter": 0.18847
+        }
+      ]
+    },
+    {
+      "name": "Telemetry sub",
+      "length": 1.59,
+      "outerDiameter": 0.1717,
+      "innerDiameter": 0.0762,
+      "massPerLength": 146.18,
+      "contactRings": []
+    },
+    {
+      "name": "Stabilizer",
+      "length": 1.78,
+      "outerDiameter": 0.17145,
+      "innerDiameter": 0.0762,
+      "massPerLength": 145.63,
+      "contactRings": [
+        {
+          "name": "Stabilizer",
+          "distanceFromBottom": 0.89,
+          "diameter": 0.20638
+        }
+      ]
+    },
+    {
+      "name": "Recorder module",
+      "length": 1.78,
+      "outerDiameter": 0.17145,
+      "innerDiameter": 0.05715,
+      "massPerLength": 161.32,
+      "contactRings": []
+    },
+    {
+      "name": "Vibration sensor sub",
+      "length": 1.84,
+      "outerDiameter": 0.17145,
+      "innerDiameter": 0.08255,
+      "massPerLength": 139.41,
+      "contactRings": []
+    },
+    {
+      "name": "Crossover",
+      "length": 1.86,
+      "outerDiameter": 0.17145,
+      "innerDiameter": 0.0762,
+      "massPerLength": 145.63,
+      "contactRings": []
+    },
+    {
+      "name": "Crossover to heavy-weight pipe",
+      "length": 1.15,
+      "outerDiameter": 0.17145,
+      "innerDiameter": 0.0508,
+      "massPerLength": 165.56,
+      "contactRings": []
+    },
+    {
+      "name": "Heavy-weight pipe (4 joints)",
+      "length": 52.22,
+      "outerDiameter": 0.14922,
+      "innerDiameter": 0.1016,
+      "massPerLength": 80.39,
+      "contactRings": []
+    },
+    {
+      "name": "Jar",
+      "length": 13.14,
+      "outerDiameter": 0.17145,
+      "innerDiameter": 0.06985,
+      "massPerLength": 151.36,
+      "contactRings": []
+    },
+    {
+      "name": "Heavy-weight pipe (2 joints)",
+      "length": 26.12,
+      "outerDiameter": 0.14922,
+      "innerDiameter": 0.1016,
+      "massPerLength": 80.39,
+      "contactRings": []
+    },
+    {
+      "name": "Accelerator",
+      "length": 13.01,
+      "outerDiameter": 0.17145,
+      "innerDiameter": 0.06985,
+      "massPerLength": 151.36,
+      "contactRings": []
+    },
+    {
+      "name": "Heavy-weight pipe (1 joint)",
+      "length": 13.05,
+      "outerDiameter": 0.14922,
+      "innerDiameter": 0.1016,
+      "massPerLength": 80.39,
+      "contactRings": []
+    },
+    {
+      "name": "Drill pipe",
+      "length": 120.0,
+      "outerDiameter": 0.14922,
+      "innerDiameter": 0.12319,
+      "massPerLength": 43.78,
+      "contactRings": []
+    }
+  ]
+}
