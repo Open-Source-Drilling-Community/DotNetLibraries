@@ -12,7 +12,7 @@ namespace OSDC.DotnetLibraries.Drilling.Streamlines.UnitTest
     /// it, and streamlines drawn from its density.
     /// </summary>
     [TestFixture]
-    public class UllriggFactoryScene
+    public partial class UllriggFactoryScene
     {
         private static readonly CultureInfo Invariant = CultureInfo.InvariantCulture;
         private const double Ground = -91.2;
