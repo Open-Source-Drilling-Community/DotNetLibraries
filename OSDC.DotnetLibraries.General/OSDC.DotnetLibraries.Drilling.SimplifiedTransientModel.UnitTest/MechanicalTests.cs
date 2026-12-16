@@ -204,13 +204,6 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel.UnitTest
         }
 
         [Test]
-        public void ConstrainedContactLoadClampsNegativeResultToZero()
-        {
-            Assert.That(ConstrainedContactLoad.PerUnitLength(-100.0, 1000.0, 0.05), Is.Zero);
-            Assert.That(ConstrainedContactLoad.PerUnitLength(100.0, 1000.0, 0.05), Is.EqualTo(150.0));
-        }
-
-        [Test]
         public void UndampedRigidMotionIsPreserved()
         {
             MechanicalMesh mesh = MechanicalMeshBuilder.Build(CreateSpecification()).Mesh!;

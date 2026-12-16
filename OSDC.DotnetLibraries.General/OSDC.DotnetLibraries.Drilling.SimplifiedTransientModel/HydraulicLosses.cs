@@ -163,7 +163,9 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
 
     /// <summary>
     /// Power-law wall-loss correlation for circular pipes and thin-slot concentric annuli.
-    /// Pressure gradient is signed in the supplied axial coordinate, in Pa/m.
+    /// Pressure gradient is signed in the supplied axial coordinate, in Pa/m. The hydraulic diameter is the
+    /// pipe diameter, or Do - Di for the annulus (a slot of gap (Do - Di)/2). Laminar Darcy factors are 64/Re
+    /// (pipe) and 96/Re (annulus), with Re defined so that the laminar Fanning factors are 16/Re and 24/Re.
     /// </summary>
     public static class PowerLawWallLoss
     {
@@ -205,13 +207,14 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
             double geometryFactor = conduit == HydraulicConduit.CircularPipe
                 ? System.Math.Pow((3.0 * flowIndex + 1.0) / (4.0 * flowIndex), flowIndex)
                 : System.Math.Pow((2.0 * flowIndex + 1.0) / (3.0 * flowIndex), flowIndex);
-            double shearRateScale = conduit == HydraulicConduit.CircularPipe ? 8.0 : 6.0;
+            // Nominal wall shear rate 8V/D (pipe) or 12V/D (thin slot of gap D/2, D = Do - Di).
+            double shearRateScale = conduit == HydraulicConduit.CircularPipe ? 8.0 : 12.0;
             double reynolds = density * System.Math.Pow(resultantVelocity, 2.0 - flowIndex) *
                 System.Math.Pow(hydraulicDiameter, flowIndex) /
                 (consistencyIndex * System.Math.Pow(shearRateScale, flowIndex - 1.0) * geometryFactor);
             double laminarLimit = 3250.0 - 1150.0 * flowIndex;
             double turbulentLimit = 4150.0 - 1150.0 * flowIndex;
-            double laminarCoefficient = conduit == HydraulicConduit.CircularPipe ? 64.0 : 24.0;
+            double laminarCoefficient = conduit == HydraulicConduit.CircularPipe ? 64.0 : 96.0;
             double darcyFactor;
             HydraulicFlowRegime regime;
             if (reynolds <= laminarLimit)
@@ -363,7 +366,7 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
             double geometryCorrection = conduit == HydraulicConduit.CircularPipe
                 ? (3.0 * flowIndex + 1.0) / (4.0 * flowIndex)
                 : (2.0 * flowIndex + 1.0) / (3.0 * flowIndex);
-            double shearRateScale = conduit == HydraulicConduit.CircularPipe ? 8.0 : 6.0;
+            double shearRateScale = conduit == HydraulicConduit.CircularPipe ? 8.0 : 12.0;
             double characteristicShearRate = shearRateScale * resultantVelocity / hydraulicDiameter *
                 geometryCorrection;
             double apparentConsistency = consistencyIndex +

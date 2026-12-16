@@ -58,7 +58,7 @@
         <article><span>Calibration revision</span><strong>@_status.CalibrationRevision</strong></article>
         <article><span>BHA case input · @(PlaybackService.BhaPolicy == BhaPlaybackPolicy.Fixed ? "Fixed" : "Estimate from SPP")</span>
             <strong>@(PlaybackService.ConfiguredBhaPressureLossCoefficient is double value ? $"{value:G6} 1/m⁴" : "Unknown")</strong></article>
-        <article><span>Estimated empty-block weight</span><strong>@($"{_status.EstimatedEmptyBlockWeight / 9806.65:F1} tonf")</strong></article>
+        <article><span>Active hook-load tare</span><strong>@($"{_status.ActiveHookLoadTare / 9806.65:F1} tonf")</strong></article>
         <article><span>Persisted output</span><strong>@(_status.LastSavedAt?.ToString("HH:mm:ss") ?? "not yet")</strong></article>
     </section>
 

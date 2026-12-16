@@ -40,35 +40,28 @@ public sealed class AnonymizedPlaybackCase
     public const double EstimatedBailsAndElevatorLength = 2.479;
     public const double SurfaceLineHydrostaticHeight = 24.0;
     public const double MinimumModeledTopOfStringElevation = 0.3;
+    // The source reports 0-0.03 m while the bit is at the rotary table after the pull out of hole. The
+    // reduced grid cannot resolve a bit that close to the table (0.001 m ends in
+    // HYDRAULIC_TRANSIENT_SUBSTEPS), so shallower readings are modelled as this depth.
+    public const double MinimumModeledBitDepth = 1.0;
     public const double MaximumModeledTopOfStringElevation = 48.0;
     internal const double BitContactClearanceTolerance = 0.75;
 
     internal static bool HasMeasuredBitClearance(double? bitDepth, double? holeDepth) =>
         bitDepth is double bit && holeDepth is double hole && hole - bit > BitContactClearanceTolerance;
 
-    private AnonymizedPlaybackCase(IReadOnlyList<PlaybackSample> samples, double estimatedEmptyBlockWeight)
+    private AnonymizedPlaybackCase(IReadOnlyList<PlaybackSample> samples)
     {
         Samples = samples;
-        EstimatedEmptyBlockWeight = estimatedEmptyBlockWeight;
-        InitialOffBottomHoleDepth = samples.FirstOrDefault(sample =>
-            sample.WeightOnBit is > 1000.0 && sample.HoleDepth.HasValue)?.HoleDepth ??
-            samples.Where(sample => sample.HoleDepth.HasValue)
-                .Select(sample => sample.HoleDepth!.Value)
-                .DefaultIfEmpty(0.0)
-                .Max();
-        double[] elevations = samples
-            .Where(sample => sample.BlockElevation.HasValue)
-            .Select(sample => sample.BlockElevation!.Value)
-            .ToArray();
-        ObservedMinimumBlockElevation = elevations.Min();
-        ObservedMaximumBlockElevation = elevations.Max();
+        InitialHookLoadTare = samples.FirstOrDefault(sample => sample.HookLoad is > 0.0)?.HookLoad ??
+            throw new InvalidDataException("Playback contains no positive hook-load sample to seed the hook-load tare.");
     }
 
     public IReadOnlyList<PlaybackSample> Samples { get; }
-    public double EstimatedEmptyBlockWeight { get; }
-    public double InitialOffBottomHoleDepth { get; }
-    public double ObservedMinimumBlockElevation { get; }
-    public double ObservedMaximumBlockElevation { get; }
+    /// <summary>
+    /// Hook load of the first positive sample, the only tare knowledge available before the first in-slips dwell.
+    /// </summary>
+    public double InitialHookLoadTare { get; }
     public double Duration => Samples.Count == 0 ? 0.0 : Samples[^1].Time;
 
     public static AnonymizedPlaybackCase Load(string path)
@@ -120,36 +113,7 @@ public sealed class AnonymizedPlaybackCase
         {
             throw new InvalidDataException("Playback requires at least two strictly time-ordered samples.");
         }
-        return new AnonymizedPlaybackCase(samples.AsReadOnly(), EstimateEmptyBlockWeight(samples));
-    }
-
-    private static double EstimateEmptyBlockWeight(IReadOnlyList<PlaybackSample> samples)
-    {
-        double[] stationary = samples
-            .Where(sample => sample.HookLoad is > 0.0 &&
-                sample.TopAxialVelocity is double axialVelocity && System.Math.Abs(axialVelocity) <= 1.0e-3 &&
-                sample.TopAngularVelocity is double angularVelocity && System.Math.Abs(angularVelocity) <= 0.25)
-            .Select(sample => sample.HookLoad!.Value)
-            .OrderBy(value => value)
-            .ToArray();
-        if (stationary.Length < 100)
-        {
-            throw new InvalidDataException("Playback does not contain enough stationary hook-load samples to estimate empty-block weight.");
-        }
-
-        double lowerPlateauLimit = stationary[(int)System.Math.Floor(0.35 * (stationary.Length - 1))];
-        const double binWidth = 5000.0;
-        IGrouping<long, double> mode = stationary
-            .Where(value => value <= lowerPlateauLimit)
-            .GroupBy(value => (long)System.Math.Round(value / binWidth))
-            .OrderByDescending(group => group.Count())
-            .ThenBy(group => group.Key)
-            .First();
-        double[] plateau = mode.OrderBy(value => value).ToArray();
-        int middle = plateau.Length / 2;
-        return plateau.Length % 2 == 0
-            ? 0.5 * (plateau[middle - 1] + plateau[middle])
-            : plateau[middle];
+        return new AnonymizedPlaybackCase(samples.AsReadOnly());
     }
 }
 
@@ -235,7 +199,7 @@ public sealed record PlaybackStatus(
     double Duration,
     double WallClockSpeed,
     int CalibrationRevision,
-    double EstimatedEmptyBlockWeight,
+    double ActiveHookLoadTare,
     DateTimeOffset? LastSavedAt,
     IReadOnlyList<PlaybackResult> Results,
     double? ActiveWallClockSeconds = null,

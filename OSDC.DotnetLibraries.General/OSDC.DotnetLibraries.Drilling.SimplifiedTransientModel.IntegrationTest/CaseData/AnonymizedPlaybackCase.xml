@@ -43,7 +43,7 @@
     <Section start="1900" end="2090" od="0.149225" id="0.1016" massPerLength="78"
              toolJointOd="0.18415" toolJointId="0.1016" toolJointLength="0.635"
              averageJointLength="10.05" hydraulicEccentricity="1" />
-    <Section start="2090" end="2200" od="0.2032" id="0.071" massPerLength="150" />
+    <Section start="2090" end="2200" od="0.2032" id="0.071" massPerLength="223.2" />
   </DrillString>
   <Wellbore>
     <Section start="0" end="1403.85" diameter="0.31361" roughness="1.5e-5" />
