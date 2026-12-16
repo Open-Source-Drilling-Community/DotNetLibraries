@@ -1,0 +1,1286 @@
+<meta charset="utf-8">
+<title>Ullrigg Streamline Corridors</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600&display=swap">
+<style>
+  /* Layout: a working instrument. Controls and numbers in a narrow column, the 3D scene taking the
+     rest; on a phone the scene comes first and the column follows. */
+  :root {
+    --bg: #eef1f4;
+    --panel: #ffffff;
+    --ink: #1b232c;
+    --muted: #5b6672;
+    --line: #d4dbe3;
+    --scene: #e4e9ee;
+    --grid: #c4ccd5;
+    --slot: #2462a6;
+    --side: #c25e1c;
+    --wellbore: #8c929a;
+    --target: #2b8a57;
+    --fault: #8a6a3f;
+    --b1: #2a78d6;
+    --b2: #eb6834;
+    --b3: #1baf7a;
+    --b4: #eda100;
+    --b5: #e87ba4;
+    --b6: #008300;
+    --b7: #6250d6;
+    --b8: #e34948;
+    --bother: #a3abb4;
+    --good: #2f9a58;
+    --warn: #cf961b;
+    --bad: #c63d37;
+    --focus: #2462a6;
+    --display: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+    --body: "Inter", "Segoe UI", system-ui, sans-serif;
+    --data: "IBM Plex Mono", ui-monospace, "Cascadia Mono", Consolas, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #10151b; --panel: #161d25; --ink: #e2e8ee; --muted: #94a0ad; --line: #283340;
+      --scene: #0e1318; --grid: #26313c; --slot: #5c9ce2; --side: #ea8a4b; --wellbore: #7a8089;
+      --b1: #3987e5; --b2: #d95926; --b3: #199e70; --b4: #c98500; --b5: #d55181; --b6: #0ca30c; --b7: #9085e9; --b8: #e66767; --bother: #4a5562; --target: #4bbf80; --fault: #c4a274; --good: #4cbf79; --warn: #e5b243; --bad: #e8665e; --focus: #5c9ce2;
+      color-scheme: dark;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #10151b; --panel: #161d25; --ink: #e2e8ee; --muted: #94a0ad; --line: #283340;
+    --scene: #0e1318; --grid: #26313c; --slot: #5c9ce2; --side: #ea8a4b; --wellbore: #7a8089;
+    --b1: #3987e5; --b2: #d95926; --b3: #199e70; --b4: #c98500; --b5: #d55181; --b6: #0ca30c; --b7: #9085e9; --b8: #e66767; --bother: #4a5562; --target: #4bbf80; --fault: #c4a274; --good: #4cbf79; --warn: #e5b243; --bad: #e8665e; --focus: #5c9ce2;
+    color-scheme: dark;
+  }
+  [hidden] { display: none !important; }
+  html, body { height: 100%; }
+  body {
+    background: var(--bg); color: var(--ink); font-family: var(--body); font-size: 14px;
+    display: flex; flex-direction: column; min-height: 100%;
+  }
+  header {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px;
+    padding-block: 14px;
+    padding-left: max(16px, env(safe-area-inset-left, 0px));
+    padding-right: max(16px, env(safe-area-inset-right, 0px));
+    border-bottom: 1px solid var(--line); background: var(--panel);
+  }
+  .name { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1 1 260px; }
+  h1 { font-family: var(--display); font-weight: 600; font-size: 20px; margin: 0; text-wrap: balance; }
+  .name p { margin: 0; color: var(--muted); font-size: 13px; max-width: 70ch; }
+  .spaces { display: flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+  .spaces button {
+    font: 500 13px var(--body); color: var(--muted); background: transparent; border: 0;
+    padding: 8px 14px; cursor: pointer; display: flex; flex-direction: column; align-items: flex-start;
+    gap: 1px; text-align: left;
+  }
+  .spaces button + button { border-left: 1px solid var(--line); }
+  .spaces button small { font: 400 11px var(--data); color: var(--muted); }
+  .spaces button[aria-pressed="true"] { background: var(--ink); color: var(--panel); }
+  .spaces button[aria-pressed="true"] small { color: var(--panel); opacity: .75; }
+  button:focus-visible, input:focus-visible, label:focus-within { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+  main { flex: 1 1 auto; display: flex; min-height: 0; }
+  aside {
+    flex: 0 0 320px; width: 320px; background: var(--panel); border-right: 1px solid var(--line);
+    overflow-y: auto; display: flex; flex-direction: column; gap: 18px;
+    padding-block: 16px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: 16px;
+  }
+  .stage { position: relative; flex: 1 1 auto; min-width: 0; background: var(--scene); }
+  canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+  .section { display: flex; flex-direction: column; gap: 8px; }
+  .label {
+    font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--muted);
+  }
+  .alternatives { display: flex; flex-direction: column; gap: 8px; }
+  .alt {
+    display: grid; grid-template-columns: auto 1fr; gap: 4px 10px; align-items: start;
+    border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; cursor: pointer;
+  }
+  .alt input { margin: 2px 0 0; width: 16px; height: 16px; accent-color: var(--ink); }
+  .alt .title { display: flex; align-items: center; gap: 8px; font-weight: 600; }
+  .alt .swatch { width: 18px; height: 4px; border-radius: 2px; flex: none; }
+  .alt dl { grid-column: 2; margin: 0; display: grid; grid-template-columns: auto auto; gap: 2px 12px;
+            font-size: 12px; color: var(--muted); }
+  .alt dd { margin: 0; font-family: var(--data); color: var(--ink); text-align: right;
+            font-variant-numeric: tabular-nums; }
+  .alt.off { opacity: .55; }
+  .filter { display: flex; align-items: center; gap: 10px; }
+  .filter input[type="range"] { flex: 1 1 auto; min-width: 0; accent-color: var(--ink); }
+  .filter output { font-family: var(--data); font-size: 13px; min-width: 92px; text-align: right;
+                   font-variant-numeric: tabular-nums; }
+  .segmented { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+  .segmented button {
+    font: 500 12px var(--body); color: var(--muted); background: transparent; border: 0; padding: 6px 10px;
+    cursor: pointer;
+  }
+  .segmented button + button { border-left: 1px solid var(--line); }
+  .segmented button[aria-pressed="true"] { background: var(--ink); color: var(--panel); }
+  .chip { font: 500 12px var(--body); color: var(--ink); background: transparent; border: 1px solid var(--line);
+          border-radius: 6px; padding: 4px 9px; cursor: pointer; }
+  .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+  .hint { color: var(--muted); font-size: 12px; line-height: 1.45; margin: 0; }
+  svg.histogram { width: 100%; height: auto; display: block; }
+  svg.histogram text { font: 10px var(--data); fill: var(--muted); }
+  .legend { display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 12px; color: var(--muted); }
+  .legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .legend i { display: inline-block; width: 14px; height: 10px; border-radius: 2px; }
+  .ramp { height: 8px; border-radius: 4px; }
+  .bundles { display: flex; flex-direction: column; gap: 2px; max-height: 320px; overflow-y: auto;
+             border: 1px solid var(--line); border-radius: 8px; padding: 4px; }
+  .bundle { display: grid; grid-template-columns: auto auto 1fr auto; align-items: center; gap: 8px;
+            padding: 4px 6px; border-radius: 5px; font-size: 12px; }
+  .bundle input { margin: 0; accent-color: var(--ink); }
+  .bundle .swatch { width: 14px; height: 10px; border-radius: 2px; }
+  .bundle button { font: inherit; color: var(--ink); background: none; border: 0; padding: 0; text-align: left;
+                   cursor: pointer; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .bundle .figures { font-family: var(--data); color: var(--muted); font-variant-numeric: tabular-nums;
+                     white-space: nowrap; }
+  .bundle.solo { background: var(--bg); outline: 1px solid var(--ink); }
+  .bundle.off { opacity: .45; }
+  .ramp-scale { display: flex; justify-content: space-between; font: 10px var(--data); color: var(--muted); }
+  .views { position: absolute; top: 10px; right: max(10px, env(safe-area-inset-right, 0px));
+           display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+  .views button {
+    font: 500 12px var(--body); color: var(--ink); background: var(--panel); border: 1px solid var(--line);
+    border-radius: 6px; padding: 5px 9px; cursor: pointer;
+  }
+  .readout { position: absolute; left: 10px; bottom: 10px; right: 10px; font: 11px var(--data);
+             color: var(--muted); pointer-events: none; }
+  .loading { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+             color: var(--muted); font-size: 13px; }
+  @media (max-width: 820px) {
+    main { flex-direction: column; }
+    .stage { order: -1; flex: none; height: 62vh; }
+    aside { flex: none; width: auto; border-right: 0; border-top: 1px solid var(--line);
+            padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+  }
+</style>
+
+<header>
+  <div class="name">
+    <h1>Ullrigg streamline corridors</h1>
+    <p id="intro">The bundles of the faulted scene turned into corridors: each is a median path, a convex cross-section along it that keeps clear of the 99 % uncertainty volumes of the 13 existing wells and of the other corridors, and a density new paths are drawn from. Corridors that only graze a fault are pulled back from it. Colours follow the bundle a corridor came from.</p>
+  </div>
+  <div class="spaces" id="spaces" role="group" aria-label="Which target">
+    <button type="button" id="space-0" aria-pressed="true">Vertical entry<small>target entered at 0°</small></button>
+    <button type="button" id="space-85" aria-pressed="false">Steep entry<small>target entered at 85°</small></button>
+  </div>
+</header>
+
+<main>
+  <aside>
+    <div class="section">
+      <span class="label">Alternatives</span>
+      <div class="alternatives" id="alternatives"></div>
+    </div>
+
+    <div class="section">
+      <span class="label" id="curvatureLabel">Hardest turn allowed on a path</span>
+      <div class="filter">
+        <input type="range" id="curvature" min="2" max="40" step="0.5" value="40"
+               aria-labelledby="curvatureLabel">
+        <output id="curvatureValue" for="curvature">any</output>
+      </div>
+      <div class="row">
+        <span class="hint">Measured over</span>
+        <div class="segmented" role="group" aria-label="Station length curvature is measured over">
+          <button type="button" id="window-30" aria-pressed="true">30 m stations</button>
+          <button type="button" id="window-120" aria-pressed="false">120 m stations</button>
+        </div>
+      </div>
+      <svg class="histogram" id="histogram" viewBox="0 0 300 120" role="img"
+           aria-label="How many paths have each worst turn"></svg>
+      <p class="hint">Each path is scored by its sharpest turn, in degrees per 30 m. Over 30 m stations a
+        corner left by the grid reads high; over 120 m it is spread out and real curvature remains, so a path
+        that reads high only over 30 m has a kink, not a bend.</p>
+    </div>
+
+    <div class="section" id="faultControls" hidden>
+      <span class="label" id="obliquityLabel">Furthest off square a fault crossing may be</span>
+      <div class="filter">
+        <input type="range" id="obliquity" min="0" max="90" step="1" value="90"
+               aria-labelledby="obliquityLabel">
+        <output id="obliquityValue" for="obliquity">any</output>
+      </div>
+      <label class="row hint"><input type="checkbox" id="noFault"> Only paths that cross no fault</label>
+      <p class="hint">A crossing is scored by the angle between the path and the fault's normal: 0° goes
+        straight through, 90° runs along inside the fault. Each path is scored by its worst crossing.</p>
+    </div>
+
+    <div class="section" id="routeControls" hidden>
+      <span class="label">Routes</span>
+      <p class="hint" id="routeSummary"></p>
+      <div class="bundles" id="routeList" role="list"></div>
+      <p class="hint">A route is the corridors that nothing forbidden separates: a well may move from one into the
+        next without crossing an uncertainty volume. Realizations are drawn from a route by choosing one of its
+        corridors that passes the filters, in proportion to the paths it was built from, and drawing a path
+        from that corridor alone. Click a route to show it alone.</p>
+    </div>
+
+    <div class="section" id="corridorControls" hidden>
+      <span class="label">Corridors</span>
+      <p class="hint" id="corridorSummary"></p>
+      <span class="hint" id="roomLabel">Room needed around the planned path</span>
+      <div class="filter">
+        <input type="range" id="room" min="0" max="15" step="0.5" value="0" aria-labelledby="roomLabel">
+        <output id="roomValue" for="room">any</output>
+      </div>
+      <div class="row">
+        <label class="row hint"><input type="checkbox" id="layerCorridors" checked> Corridors</label>
+        <label class="row hint"><input type="checkbox" id="layerMedians" checked> Medians</label>
+        <label class="row hint"><input type="checkbox" id="layerDraws"> Realizations drawn from them</label>
+        <label class="row hint"><input type="checkbox" id="layerStreamlines"> Streamlines</label>
+      </div>
+      <div class="bundles" id="corridorList" role="list"></div>
+      <p class="hint">A corridor is what a bundle becomes: a median path, a convex cross-section at every station
+        that keeps clear of the uncertainty volumes and of the other corridors, and one density new paths are
+        drawn from. A bundle whose paths cannot share one convex cross-section is split into several corridors.
+        Room is the least distance from the median to the corridor's edge, ends excluded; the turn is the
+        median's, and the filters above apply to it. Click a corridor to show it alone.</p>
+    </div>
+
+    <div class="section" id="bundleControls" hidden>
+      <span class="label">Bundles</span>
+      <span class="hint" id="shareLabel">Smallest bundle kept, as a share of its alternative's paths</span>
+      <div class="filter">
+        <input type="range" id="bundleShare" min="0" max="20" step="0.5" value="0" aria-labelledby="shareLabel">
+        <output id="bundleShareValue" for="bundleShare">all</output>
+      </div>
+      <p class="hint" id="bundleSummary"></p>
+      <div class="row">
+        <button type="button" class="chip" id="bundlesAll">Show all</button>
+        <button type="button" class="chip" id="bundlesNone">Hide all</button>
+      </div>
+      <div class="bundles" id="bundleList" role="list"></div>
+      <p class="hint">Click a bundle's name to show it alone; click again to show the rest. The eight largest
+        bundles of the target on show get their own colour; the smaller ones share grey. Some colour pairs
+        are close for colour-blind readers, so the name and the solo view are there to tell them apart.</p>
+    </div>
+
+    <div class="section">
+      <span class="label">Colour</span>
+      <div class="segmented" role="group" aria-label="What the paths are coloured by">
+        <button type="button" id="colour-route" aria-pressed="false" hidden>By route</button>
+        <button type="button" id="colour-bundle" aria-pressed="false" hidden>By bundle</button>
+        <button type="button" id="colour-alt" aria-pressed="true">By alternative</button>
+        <button type="button" id="colour-curv" aria-pressed="false">By local turn</button>
+        <button type="button" id="colour-fault" aria-pressed="false" hidden>By fault crossing</button>
+      </div>
+      <div id="ramp" hidden>
+        <div class="ramp" id="rampBar"></div>
+        <div class="ramp-scale" id="rampScale"><span>0</span><span>5</span><span>10</span><span>15+ °/30 m</span></div>
+      </div>
+      <label class="row hint"><input type="checkbox" id="gentlest" checked> Mark the gentlest path of each
+        alternative</label>
+    </div>
+
+    <div class="section">
+      <span class="label">In the scene</span>
+      <div class="legend" id="legend"></div>
+      <label class="row hint"><input type="checkbox" id="layerWells" checked> Show the uncertainty volumes</label>
+    </div>
+  </aside>
+
+  <div class="stage">
+    <canvas id="view" aria-label="3D view of the streamlines, wells and target"></canvas>
+    <div class="views" role="group" aria-label="Camera">
+      <button type="button" data-view="iso">3D</button>
+      <button type="button" data-view="north">Look north</button>
+      <button type="button" data-view="west">Look west</button>
+      <button type="button" data-view="plan">Plan</button>
+      <button type="button" id="spin" aria-pressed="false">Rotate</button>
+    </div>
+    <div class="readout" id="readout">drag to orbit · wheel or pinch to zoom · right-drag or shift-drag to pan</div>
+    <div class="loading" id="loading">Loading the four solved cases…</div>
+  </div>
+</main>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+(function () {
+  "use strict";
+  var DATA_URL = "ullrigg-streamlines.json";
+  var CURVATURE_SCALE = 15;      // °/30 m at the red end of the local-turn colouring
+  var SLIDER_ANY = 40;           // the slider's top end means no limit
+
+  function css(name) { return getComputedStyle(document.documentElement).getPropertyValue(name).trim(); }
+  function colour(name) { return new THREE.Color(css(name)); }
+  // north, east, vertical-down  ->  three.js x = east, y = up, z = south
+  function toScene(p) { return new THREE.Vector3(p[1], -p[2], -p[0]); }
+
+  var canvas = document.getElementById("view");
+  var renderer = new THREE.WebGLRenderer({ canvas: canvas, antialias: true });
+  renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+  var scene = new THREE.Scene();
+  var camera = new THREE.PerspectiveCamera(40, 1, 1, 60000);
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x8a8a8a, 0.6));
+  var headlamp = new THREE.DirectionalLight(0xffffff, 0.55);
+  headlamp.position.set(0.3, 0.6, 1);
+  camera.add(headlamp);
+  scene.add(camera);
+  var tinted = [];               // materials that follow a colour token
+  function tint(material, token) { tinted.push({ material: material, token: token }); return material; }
+
+  var state = { space: 0, shown: [true, true], limit: SLIDER_ANY, window: "c30", colourBy: "alt",
+                gentlest: true, spin: false, obliquity: 90, noFault: false,
+                hiddenBundles: {}, solo: null, minShare: 0, minRoom: 0, soloCorridor: null, soloRoute: null,
+                layers: { corridors: true, medians: true, draws: false, streamlines: true, wells: true } };
+  var DEFAULT_STREAMLINES = false;   // the builder sets false for the corridor page
+  var DEFAULT_LAYERS = null;        // the builder sets the route page's layers here
+  var DEFAULT_COLOUR = "bundle";    // the builder sets "bundle" for the bundle page
+  var OBLIQUITY_SCALE = 60;      // degrees off square at the red end of the crossing colouring
+
+  fetch(DATA_URL).then(function (r) {
+    if (!r.ok) { throw new Error(r.status + " " + r.statusText); }
+    return r.json();
+  }).then(start).catch(function (error) {
+    document.getElementById("loading").textContent =
+      "The streamline data did not load (" + error.message + "). It is read from " + DATA_URL
+      + " beside this page.";
+  });
+
+  function start(data) {
+    document.getElementById("loading").hidden = true;
+    var hasFaults = Array.isArray(data.faults);
+    data.cases.forEach(function (one) {
+      one.streamlines.forEach(function (s) {
+        s.faults = s.faults || [];
+        s.obl = s.faults.reduce(function (m, f) { return Math.max(m, f[1]); }, 0);
+      });
+    });
+    if (hasFaults) {
+      document.getElementById("faultControls").hidden = false;
+      document.getElementById("colour-fault").hidden = false;
+    }
+    var hasBundles = data.cases.some(function (one) { return Array.isArray(one.bundleSizes); });
+    if (hasBundles) {
+      document.getElementById("bundleControls").hidden = false;
+      document.getElementById("colour-bundle").hidden = false;
+      state.colourBy = DEFAULT_COLOUR;
+    }
+    function bundleKey(one, b) { return one.index + ":" + b; }
+    var hasCorridors = data.cases.some(function (one) { return Array.isArray(one.corridors); });
+    if (hasCorridors) {
+      document.getElementById("corridorControls").hidden = false;
+      state.layers.streamlines = DEFAULT_STREAMLINES;
+      if (DEFAULT_LAYERS) { Object.keys(DEFAULT_LAYERS).forEach(function (k) { state.layers[k] = DEFAULT_LAYERS[k]; }); }
+      [["layerCorridors", "corridors"], ["layerMedians", "medians"], ["layerDraws", "draws"], ["layerStreamlines", "streamlines"]]
+        .forEach(function (pair) { document.getElementById(pair[0]).checked = state.layers[pair[1]]; });
+      document.getElementById("routeControls").hidden = false;
+      document.getElementById("colour-route").hidden = false;
+      data.cases.forEach(function (one) {
+        var count = {};
+        (one.corridors || []).forEach(function (c, k) {
+          c.index = k;
+          c.obl = (c.faults || []).reduce(function (m, f) { return Math.max(m, f[1]); }, 0);
+          c.part = count[c.bundle] = (count[c.bundle] || 0) + 1;
+        });
+        (one.corridors || []).forEach(function (c) { c.parts = count[c.bundle]; });
+      });
+    }
+
+    // ---- the cases, as two solution spaces of two alternatives each -------------------------------
+    var spaces = {};
+    data.cases.forEach(function (one, index) {
+      var key = String(one.inclination);
+      if (!spaces[key]) { spaces[key] = []; }
+      one.index = index;
+      one.alternative = one.parent ? 1 : 0;
+      one.label = one.parent ? one.parent + " sidetrack" : "Slot re-entry";
+      spaces[key][one.alternative] = one;
+    });
+    var spaceKeys = ["0", "85"].filter(function (k) { return spaces[k]; });
+
+    // ---- bundle colours. Per target, the bundles of both alternatives are ranked together by size and
+    // the eight largest take the eight colours in order; the rest share grey. Worked out once, so that a
+    // bundle keeps its colour whatever is filtered or hidden.
+    var slotOfBundle = {};
+    if (hasBundles) {
+      Object.keys(spaces).forEach(function (key) {
+        var all = [];
+        spaces[key].forEach(function (one) {
+          (one.bundleSizes || []).forEach(function (size, b) { all.push({ one: one, b: b, size: size }); });
+        });
+        all.sort(function (x, y) { return y.size - x.size || x.one.alternative - y.one.alternative || x.b - y.b; });
+        all.forEach(function (entry, rank) { slotOfBundle[bundleKey(entry.one, entry.b)] = rank < 8 ? rank + 1 : 0; });
+      });
+    }
+    var slotOfRoute = {};
+    function routeKey(one, r) { return one.index + ":" + r; }
+    if (hasCorridors) {
+      Object.keys(spaces).forEach(function (key) {
+        var all = [];
+        spaces[key].forEach(function (one) {
+          var weight = {};
+          (one.corridors || []).forEach(function (c) { weight[c.route] = (weight[c.route] || 0) + (c.weight || c.members); });
+          Object.keys(weight).forEach(function (r) { all.push({ one: one, r: +r, weight: weight[r] }); });
+        });
+        all.sort(function (x, y) { return y.weight - x.weight || x.one.alternative - y.one.alternative || x.r - y.r; });
+        all.forEach(function (entry, rank) { slotOfRoute[routeKey(entry.one, entry.r)] = rank < 8 ? rank + 1 : 0; });
+      });
+    }
+    function routeToken(one, r) {
+      var slot = slotOfRoute[routeKey(one, r)];
+      return slot ? "--b" + slot : "--bother";
+    }
+    function bundleToken(one, b) {
+      var slot = slotOfBundle[bundleKey(one, b)];
+      return slot ? "--b" + slot : "--bother";
+    }
+
+    // ---- streamlines: one segment set per case, filtered by rewriting its index -------------------
+    var root = new THREE.Group();
+    scene.add(root);
+    data.cases.forEach(function (one) {
+      var lines = one.streamlines;
+      var vertexCount = 0;
+      lines.forEach(function (s) { s.start = vertexCount; s.count = s.p.length / 3; vertexCount += s.count; });
+      var positions = new Float32Array(vertexCount * 3);
+      var local = new Float32Array(vertexCount);
+      lines.forEach(function (s) {
+        for (var i = 0; i < s.count; i++) {
+          positions[3 * (s.start + i)] = s.p[3 * i + 1];
+          positions[3 * (s.start + i) + 1] = -s.p[3 * i + 2];
+          positions[3 * (s.start + i) + 2] = -s.p[3 * i];
+        }
+        // the turn at each point over the two 15 m steps either side of it, which is a 30 m station
+        // dogleg read every 15 m, quoted per 30 m
+        for (var j = 0; j < s.count; j++) {
+          var a = Math.max(0, j - 2), b = Math.min(s.count - 1, j + 2);
+          if (a === j || b === j) { local[s.start + j] = 0; continue; }
+          var u = new THREE.Vector3(s.p[3 * j + 1] - s.p[3 * a + 1], s.p[3 * j + 2] - s.p[3 * a + 2], s.p[3 * j] - s.p[3 * a]);
+          var v = new THREE.Vector3(s.p[3 * b + 1] - s.p[3 * j + 1], s.p[3 * b + 2] - s.p[3 * j + 2], s.p[3 * b] - s.p[3 * j]);
+          var lu = u.length(), lv = v.length();
+          local[s.start + j] = lu > 0 && lv > 0
+            ? u.angleTo(v) * 180 / Math.PI * 30 / ((lu + lv) / 2) : 0;
+        }
+      });
+      var geometry = new THREE.BufferGeometry();
+      geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+      geometry.setAttribute("color", new THREE.BufferAttribute(new Float32Array(vertexCount * 3), 3));
+      geometry.setIndex(new THREE.BufferAttribute(new Uint32Array(Math.max(2, 2 * vertexCount)), 1));
+      var material = new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.55 });
+      var segments = new THREE.LineSegments(geometry, material);
+      segments.frustumCulled = false;
+      root.add(segments);
+      one.segments = segments;
+      one.local = local;
+      // the gentlest path under each window, drawn as a tube so it stands out of the fan
+      one.gentlest = {};
+      ["c30", "c120"].forEach(function (key) {
+        var best = null;
+        lines.forEach(function (s) { if (!best || s[key] < best[key]) { best = s; } });
+        if (!best) { return; }
+        var points = [];
+        for (var i = 0; i < best.count; i++) { points.push(toScene([best.p[3 * i], best.p[3 * i + 1], best.p[3 * i + 2]])); }
+        var curve = new THREE.CatmullRomCurve3(points);
+        var tubeMaterial = tint(new THREE.MeshLambertMaterial({}), one.parent ? "--side" : "--slot");
+        var tube = new THREE.Mesh(new THREE.TubeGeometry(curve, Math.max(16, points.length * 2), 3.5, 8, false),
+                                  tubeMaterial);
+        root.add(tube);
+        one.gentlest[key] = { line: best, mesh: tube };
+      });
+      // where the case starts
+      var mark = new THREE.Mesh(new THREE.SphereGeometry(7, 16, 12),
+                                tint(new THREE.MeshLambertMaterial({}), one.parent ? "--side" : "--slot"));
+      mark.position.copy(toScene(one.start));
+      root.add(mark);
+      one.mark = mark;
+    });
+
+    // ---- the targets, one per solution space --------------------------------------------------------
+    var targetFill = tint(new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.28, side: THREE.DoubleSide,
+                                                         depthWrite: false }), "--target");
+    var targetEdge = tint(new THREE.LineBasicMaterial({}), "--target");
+    spaceKeys.forEach(function (key) {
+      var corners = spaces[key][0].target.map(toScene);
+      var group = new THREE.Group();
+      var shape = new THREE.BufferGeometry().setFromPoints(corners);
+      var index = [];
+      for (var i = 1; i + 1 < corners.length; i++) { index.push(0, i, i + 1); }
+      shape.setIndex(index);
+      group.add(new THREE.Mesh(shape, targetFill));
+      group.add(new THREE.LineLoop(new THREE.BufferGeometry().setFromPoints(corners), targetEdge));
+      root.add(group);
+      spaces[key].target = group;
+    });
+
+    // ---- the corridors: the outlines joined into one skin, the median, and paths drawn from them ------
+    // Every outline holds the same normalised directions in the same order, and a path drawn from the
+    // corridor runs straight between matching points of consecutive outlines, so the skin between them is
+    // the corridor's boundary along its whole length.
+    if (hasCorridors) {
+      data.cases.forEach(function (one) {
+        (one.corridors || []).forEach(function (c) {
+          var group = new THREE.Group();
+          var skin = new THREE.MeshLambertMaterial({ side: THREE.DoubleSide });
+          var line = new THREE.LineBasicMaterial({});
+          var drawn = new THREE.LineBasicMaterial({ transparent: true, opacity: 0.6 });
+          var rings = c.rings.map(function (ring) { return ring.map(toScene); });
+          if (rings.length > 1) {
+            var n = rings[0].length, positions = [], index = [], kept = 0;
+            rings.forEach(function (ring) {
+              if (ring.length !== n) { return; }
+              ring.forEach(function (p) { positions.push(p.x, p.y, p.z); });
+              if (kept > 0) {
+                for (var k = 0; k < n; k++) {
+                  var a = (kept - 1) * n + k, b = (kept - 1) * n + (k + 1) % n, d = kept * n + k, e = kept * n + (k + 1) % n;
+                  index.push(a, d, b, b, d, e);
+                }
+              }
+              kept++;
+            });
+            var geometry = new THREE.BufferGeometry();
+            geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+            geometry.setIndex(index);
+            geometry.computeVertexNormals();
+            c.skin = new THREE.Mesh(geometry, skin);
+            group.add(c.skin);
+          }
+          c.median3d = new THREE.Line(new THREE.BufferGeometry().setFromPoints(c.median.map(toScene)), line);
+          group.add(c.median3d);
+          c.draws3d = new THREE.Group();
+          (c.draws || []).forEach(function (d) {
+            c.draws3d.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(d.map(toScene)), drawn));
+          });
+          group.add(c.draws3d);
+          c.group = group;
+          c.materials = [skin, line, drawn];
+          root.add(group);
+        });
+      });
+    }
+
+    // ---- the faults: a ruled surface between consecutive sticks, solid once a path on show goes through
+    // it, faint while it only steers the flow ----------------------------------------------------------
+    var faultSolid = tint(new THREE.MeshLambertMaterial({ side: THREE.DoubleSide, transparent: true, opacity: 0.85 }), "--fault");
+    var faultFaint = tint(new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, transparent: true, opacity: 0.14,
+                                                         depthWrite: false }), "--fault");
+    var faultEdge = tint(new THREE.LineBasicMaterial({ transparent: true, opacity: 0.45 }), "--fault");
+    function resampleStick(stick, count) {
+      var along = [0];
+      for (var k = 1; k < stick.length; k++) {
+        along.push(along[k - 1] + Math.hypot(stick[k][0] - stick[k - 1][0], stick[k][1] - stick[k - 1][1],
+                                             stick[k][2] - stick[k - 1][2]));
+      }
+      var total = along[along.length - 1];
+      if (!(total > 0)) { return null; }
+      var out = [], at = 0;
+      for (var j = 0; j < count; j++) {
+        var wanted = total * j / (count - 1);
+        while (at < stick.length - 2 && along[at + 1] < wanted) { at++; }
+        var span = along[at + 1] - along[at], share = span > 0 ? (wanted - along[at]) / span : 0;
+        out.push([0, 1, 2].map(function (a) { return stick[at][a] + share * (stick[at + 1][a] - stick[at][a]); }));
+      }
+      return out;
+    }
+    var faults = {};
+    (data.faults || []).forEach(function (fault) {
+      var samples = 12;
+      var sticks = fault.pillars.map(function (stick) { return stick.length > 1 ? resampleStick(stick, samples) : null; })
+                                .filter(function (stick) { return stick; });
+      if (sticks.length < 2) { return; }
+      var positions = [], index = [];
+      sticks.forEach(function (stick) { stick.forEach(function (p) { var v = toScene(p); positions.push(v.x, v.y, v.z); }); });
+      for (var k = 0; k + 1 < sticks.length; k++) {
+        for (var j = 0; j + 1 < samples; j++) {
+          var a = k * samples + j, b = (k + 1) * samples + j;
+          index.push(a, b, b + 1, a, b + 1, a + 1);
+        }
+      }
+      var geometry = new THREE.BufferGeometry();
+      geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+      geometry.setIndex(index);
+      geometry.computeVertexNormals();
+      var group = new THREE.Group();
+      var mesh = new THREE.Mesh(geometry, faultFaint);
+      group.add(mesh);
+      sticks.forEach(function (stick) {
+        group.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(stick.map(toScene)), faultEdge));
+      });
+      group.visible = false;
+      scene.add(group);
+      faults[fault.name] = { group: group, mesh: mesh };
+    });
+
+    // ---- the wells: solid where they are a constraint, faint rings where they are not ----------------
+    // The rings of a volume do not all start at the same place round the ellipse; each is turned to match
+    // the one before it so that the skin joining them does not twist.
+    function alignRing(previous, ring) {
+      var n = ring.length;
+      if (!previous || previous.length !== n) { return ring; }
+      function centred(points) {
+        var c = new THREE.Vector3();
+        points.forEach(function (p) { c.add(p); });
+        c.multiplyScalar(1 / points.length);
+        return points.map(function (p) { return p.clone().sub(c); });
+      }
+      var a = centred(previous), b = centred(ring), best = Infinity, shift = 0, flip = false;
+      [false, true].forEach(function (f) {
+        for (var s = 0; s < n; s++) {
+          var e = 0;
+          for (var i = 0; i < n; i++) { e += a[i].distanceToSquared(b[f ? (s - i + n) % n : (i + s) % n]); }
+          if (e < best) { best = e; shift = s; flip = f; }
+        }
+      });
+      var out = [];
+      for (var i = 0; i < n; i++) { out.push(ring[flip ? (shift - i + n) % n : (i + shift) % n]); }
+      return out;
+    }
+    var wellMaterial = tint(new THREE.MeshLambertMaterial({ side: THREE.DoubleSide }), "--wellbore");
+    var faintMaterial = tint(new THREE.LineBasicMaterial({ transparent: true, opacity: 0.25 }), "--wellbore");
+    var wells = data.wells.map(function (well) {
+      var rings = [];
+      var group = new THREE.Group();
+      var faint = new THREE.Group();
+      well.rings.forEach(function (ring) {
+        var points = ring.map(toScene);
+        if (points.length < 3) { return; }
+        rings.push(alignRing(rings.length ? rings[rings.length - 1] : null, points));
+        var closed = points.slice(); closed.push(points[0]);
+        faint.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(closed), faintMaterial));
+      });
+      var mesh = null;
+      if (rings.length > 1) {
+        var n = rings[0].length, positions = [], index = [], kept = 0;
+        rings.forEach(function (ring) {
+          if (ring.length !== n) { return; }
+          ring.forEach(function (p) { positions.push(p.x, p.y, p.z); });
+          if (kept > 0) {
+            for (var s = 0; s < n; s++) {
+              var a = (kept - 1) * n + s, b = (kept - 1) * n + (s + 1) % n, c = kept * n + s, d = kept * n + (s + 1) % n;
+              index.push(a, c, b, b, c, d);
+            }
+          }
+          kept++;
+        });
+        var g = new THREE.BufferGeometry();
+        g.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+        g.setIndex(index);
+        g.computeVertexNormals();
+        mesh = new THREE.Mesh(g, wellMaterial);
+        group.add(mesh);
+      }
+      group.add(faint);
+      scene.add(group);
+      return { name: well.name, mesh: mesh, faint: faint };
+    });
+
+    // ---- the ground, as a faint grid at the surface ----------------------------------------------------
+    var box = new THREE.Box3();
+    data.cases.forEach(function (one) {
+      one.streamlines.forEach(function (s) {
+        for (var i = 0; i < s.count; i += 4) { box.expandByPoint(toScene([s.p[3 * i], s.p[3 * i + 1], s.p[3 * i + 2]])); }
+      });
+      one.target.forEach(function (p) { box.expandByPoint(toScene(p)); });
+    });
+    var gridMaterial = tint(new THREE.LineBasicMaterial({ transparent: true, opacity: 0.8 }), "--grid");
+    (function () {
+      var y = -data.ground, step = 100, lo = Math.floor(Math.min(box.min.x, box.min.z) / step) * step - step,
+          hi = Math.ceil(Math.max(box.max.x, box.max.z) / step) * step + step, pts = [];
+      for (var g = lo; g <= hi; g += step) {
+        pts.push(new THREE.Vector3(g, y, lo), new THREE.Vector3(g, y, hi));
+        pts.push(new THREE.Vector3(lo, y, g), new THREE.Vector3(hi, y, g));
+      }
+      scene.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(pts), gridMaterial));
+    })();
+
+    // ---- colours ------------------------------------------------------------------------------------
+    var good = new THREE.Color(), warn = new THREE.Color(), bad = new THREE.Color();
+    function ramp(value, into) {
+      var t = Math.max(0, Math.min(1, value / CURVATURE_SCALE));
+      if (t < 0.5) { into.copy(good).lerp(warn, t / 0.5); } else { into.copy(warn).lerp(bad, (t - 0.5) / 0.5); }
+      return into;
+    }
+    // A corridor's skin is see-through when it is one of the grey ones, so that the coloured corridors show
+    // through it, and when realizations are on show, so that the paths drawn inside it can be seen.
+    function skinLook(c) {
+      var see = c.faint || state.layers.draws;
+      var m = c.materials[0];
+      m.transparent = see;
+      m.opacity = c.faint ? 0.15 : see ? 0.28 : 1;
+      m.depthWrite = !see;
+      m.needsUpdate = true;
+    }
+    function paint() {
+      good.set(css("--good")); warn.set(css("--warn")); bad.set(css("--bad"));
+      var c = new THREE.Color();
+      data.cases.forEach(function (one) {
+        var colours = one.segments.geometry.getAttribute("color");
+        var base = colour(one.parent ? "--side" : "--slot");
+        if (state.colourBy === "bundle" && hasBundles) {
+          one.streamlines.forEach(function (s) {
+            c.set(css(bundleToken(one, s.b)));
+            for (var i = 0; i < s.count; i++) { colours.setXYZ(s.start + i, c.r, c.g, c.b); }
+          });
+        } else if (state.colourBy === "fault") {
+          one.streamlines.forEach(function (s) {
+            ramp(s.obl * CURVATURE_SCALE / OBLIQUITY_SCALE, c);
+            for (var i = 0; i < s.count; i++) { colours.setXYZ(s.start + i, c.r, c.g, c.b); }
+          });
+        } else {
+          for (var i = 0; i < colours.count; i++) {
+            if (state.colourBy === "curv") { ramp(one.local[i], c); } else { c.copy(base); }
+            colours.setXYZ(i, c.r, c.g, c.b);
+          }
+        }
+        colours.needsUpdate = true;
+      });
+      if (hasCorridors) {
+        data.cases.forEach(function (one) {
+          (one.corridors || []).forEach(function (c) {
+            if (state.colourBy === "route") { c.colour = colour(routeToken(one, c.route)); }
+            else if (state.colourBy === "alt") { c.colour = colour(one.parent ? "--side" : "--slot"); }
+            else if (state.colourBy === "curv") { c.colour = ramp(c[state.window], new THREE.Color()); }
+            else if (state.colourBy === "fault") { c.colour = ramp(c.obl * CURVATURE_SCALE / OBLIQUITY_SCALE, new THREE.Color()); }
+            else { c.colour = colour(bundleToken(one, c.bundle)); }
+            c.materials.forEach(function (m) { m.color.copy(c.colour); });
+            // a corridor of the grey bundles is drawn see-through, so that the coloured ones it would
+            // otherwise hide show through it; colour mode by bundle only, where grey means "smaller"
+            c.faint = (state.colourBy === "bundle" && bundleToken(one, c.bundle) === "--bother")
+                   || (state.colourBy === "route" && routeToken(one, c.route) === "--bother");
+            skinLook(c);
+
+            // the median a shade darker than its skin so that it reads against it
+            c.materials[1].color.copy(c.colour).multiplyScalar(0.55);
+          });
+        });
+      }
+      document.getElementById("rampBar").style.background =
+        "linear-gradient(90deg, " + css("--good") + ", " + css("--warn") + ", " + css("--bad") + ")";
+    }
+
+    // ---- what is shown --------------------------------------------------------------------------------
+    // a bundle holding less than the chosen share of its alternative's paths is left out altogether
+    function bigEnough(one, b) {
+      if (!(state.minShare > 0)) { return true; }
+      var size = (one.bundleSizes || [])[b] || 0;
+      return one.streamlines.length > 0 && 100 * size / one.streamlines.length >= state.minShare;
+    }
+    function passesBundle(one, s) {
+      if (!hasBundles) { return true; }
+      if (!bigEnough(one, s.b)) { return false; }
+      var key = bundleKey(one, s.b);
+      return state.solo ? key === state.solo : !state.hiddenBundles[key];
+    }
+    function passesCorridor(one, c) {
+      return passes(c) && passesBundle(one, { b: c.bundle }) && c.room >= state.minRoom
+          && (!state.soloCorridor || state.soloCorridor === one.index + ":" + c.index)
+          && (!state.soloRoute || state.soloRoute === routeKey(one, c.route));
+    }
+    function passes(s) {
+      return (state.limit >= SLIDER_ANY || s[state.window] <= state.limit)
+          && (state.obliquity >= 90 || s.obl <= state.obliquity)
+          && (!state.noFault || s.faults.length === 0);
+    }
+    function update() {
+      var key = spaceKeys[state.space];
+      var pair = spaces[key];
+      data.cases.forEach(function (one) {
+        var on = String(one.inclination) === key && state.shown[one.alternative];
+        var index = one.segments.geometry.getIndex();
+        var n = 0;
+        if (on) {
+          one.streamlines.forEach(function (s) {
+            if (!passes(s) || !passesBundle(one, s)) { return; }
+            for (var i = 0; i + 1 < s.count; i++) { index.array[n++] = s.start + i; index.array[n++] = s.start + i + 1; }
+          });
+        }
+        index.needsUpdate = true;
+        one.segments.geometry.setDrawRange(0, n);
+        one.segments.visible = on && n > 0 && state.layers.streamlines;
+        (one.corridors || []).forEach(function (c) {
+          var show = on && passesCorridor(one, c);
+          c.group.visible = show;
+          if (c.skin) { c.skin.visible = state.layers.corridors; }
+          c.median3d.visible = state.layers.medians;
+          c.draws3d.visible = state.layers.draws;
+          skinLook(c);
+        });
+        one.mark.visible = on;
+        ["c30", "c120"].forEach(function (w) {
+          var g = one.gentlest[w];
+          if (g) { g.mesh.visible = on && state.gentlest && state.layers.streamlines && w === state.window && passes(g.line) && passesBundle(one, g.line); }
+        });
+      });
+      spaceKeys.forEach(function (k) { spaces[k].target.visible = k === key; });
+      if (hasFaults) {
+        var steering = {}, crossed = {};
+        pair.forEach(function (one) {
+          if (!state.shown[one.alternative]) { return; }
+          (one.steeredBy || []).forEach(function (name) { steering[name] = true; });
+          one.streamlines.forEach(function (s) {
+            if (state.layers.streamlines && passes(s) && passesBundle(one, s)) { s.faults.forEach(function (f) { crossed[f[0]] = true; }); }
+          });
+          (one.corridors || []).forEach(function (c) {
+            if (passesCorridor(one, c)) { (c.faults || []).forEach(function (f) { crossed[f[0]] = true; }); }
+          });
+        });
+        Object.keys(faults).forEach(function (name) {
+          faults[name].group.visible = !!(steering[name] || crossed[name]);
+          faults[name].mesh.material = crossed[name] ? faultSolid : faultFaint;
+        });
+      }
+      // a well is a constraint unless the only alternatives on show leave from it
+      wells.forEach(function (w) {
+        var constraint = pair.some(function (one) {
+          return state.shown[one.alternative] && (one.excluded || []).indexOf(w.name) < 0;
+        }) || !pair.some(function (one) { return state.shown[one.alternative]; });
+        if (w.mesh) { w.mesh.visible = constraint && state.layers.wells; }
+        w.faint.visible = (!constraint || !w.mesh) && state.layers.wells;
+      });
+      describe(pair);
+      drawHistogram(pair);
+      if (hasBundles) { listBundles(pair); }
+      if (hasCorridors) { listCorridors(pair); listRoutes(pair); }
+    }
+
+    var routeList = document.getElementById("routeList");
+    function listRoutes(pair) {
+      var rows = [];
+      pair.forEach(function (one) {
+        if (!state.shown[one.alternative]) { return; }
+        var byRoute = {}, total = 0;
+        (one.corridors || []).forEach(function (c) {
+          total += c.weight || c.members;
+          (byRoute[c.route] = byRoute[c.route] || []).push(c);
+        });
+        Object.keys(byRoute).forEach(function (r) {
+          var all = byRoute[r];
+          var passing = all.filter(function (c) {
+            var key = state.soloRoute; state.soloRoute = null;
+            var ok = passesCorridor(one, c);
+            state.soloRoute = key;
+            return ok;
+          });
+          var weight = all.reduce(function (sum, c) { return sum + (c.weight || c.members); }, 0);
+          rows.push({ one: one, r: +r, all: all, passing: passing, share: total > 0 ? weight / total : 0 });
+        });
+      });
+      rows.sort(function (x, y) {
+        return (slotOfRoute[routeKey(x.one, x.r)] || 99) - (slotOfRoute[routeKey(y.one, y.r)] || 99);
+      });
+      var usable = rows.filter(function (r) { return r.passing.length > 0; }).length;
+      document.getElementById("routeSummary").textContent = rows.length + " routes for the alternatives on show; "
+        + usable + (usable === 1 ? " has" : " have") + " a corridor that passes the filters and can be drawn from.";
+      routeList.innerHTML = "";
+      rows.forEach(function (r) {
+        var key = routeKey(r.one, r.r);
+        var row = document.createElement("div");
+        row.className = "bundle" + (state.soloRoute === key ? " solo" : "") + (r.passing.length ? "" : " off");
+        row.setAttribute("role", "listitem");
+        var roomiest = Math.max.apply(null, [0].concat(r.passing.map(function (c) { return c.room; })));
+        var gentlest = Math.min.apply(null, [Infinity].concat(r.passing.map(function (c) { return c[state.window]; })));
+        var name = (r.one.parent ? "Sidetrack" : "Slot") + " · route " + (r.r + 1);
+        row.innerHTML = '<span></span><span class="swatch" style="background:' + css(routeToken(r.one, r.r)) + '"></span>'
+          + '<button type="button" title="Show this route alone">' + name + "</button>"
+          + '<span class="figures" title="corridors passing the filters, of all; share of the alternative\u2019s paths; roomiest corridor; gentlest median">'
+          + r.passing.length + "/" + r.all.length + " · " + Math.round(100 * r.share) + " % · "
+          + (r.passing.length ? roomiest.toFixed(1) + " m · " + gentlest.toFixed(1) + " °/30 m" : "none qualify") + "</span>";
+        row.querySelector("button").addEventListener("click", function () {
+          state.soloRoute = state.soloRoute === key ? null : key;
+          update();
+        });
+        routeList.appendChild(row);
+      });
+    }
+
+    var corridorList = document.getElementById("corridorList");
+    function listCorridors(pair) {
+      var rows = [], total = 0, routes = {}, without = 0, represented = 0, paths = 0, pulled = 0;
+      pair.forEach(function (one) {
+        if (!state.shown[one.alternative]) { return; }
+        total += (one.corridors || []).length;
+        var used = {};
+        (one.corridors || []).forEach(function (c) { used[c.bundle] = true; represented += c.members; });
+        without += (one.bundleSizes || []).filter(function (size, b) { return !used[b]; }).length;
+        paths += one.streamlines.length;
+        (one.corridors || []).forEach(function (c) {
+          if (c.trimmed && c.trimmed.length) { pulled++; }
+          if (!passesCorridor(one, c) && state.soloCorridor !== one.index + ":" + c.index) { return; }
+          routes[one.index + ":" + c.route] = true;
+          rows.push({ one: one, c: c });
+        });
+      });
+      rows.sort(function (x, y) {
+        var a = slotOfBundle[bundleKey(x.one, x.c.bundle)] || 99, b = slotOfBundle[bundleKey(y.one, y.c.bundle)] || 99;
+        return a - b || x.one.alternative - y.one.alternative || x.c.bundle - y.c.bundle || x.c.part - y.c.part;
+      });
+      document.getElementById("corridorSummary").textContent = rows.length + " of " + total
+        + " corridors pass the filters, on " + Object.keys(routes).length + " separate route"
+        + (Object.keys(routes).length === 1 ? "" : "s") + ". " + pulled + " were pulled back from a fault they only grazed. "
+        + without + " bundles, mostly of one or a few paths, became no corridor, and the corridors represent "
+        + represented + " of the " + paths + " paths: a path that does not fit its corridor's convex cross-section is left out.";
+      corridorList.innerHTML = "";
+      rows.forEach(function (r) {
+        var key = r.one.index + ":" + r.c.index;
+        var row = document.createElement("div");
+        row.className = "bundle" + (state.soloCorridor === key ? " solo" : "");
+        row.setAttribute("role", "listitem");
+        var name = (r.one.parent ? "Sidetrack" : "Slot") + " · bundle " + (r.c.bundle + 1)
+          + (r.c.parts > 1 ? " · part " + r.c.part + " of " + r.c.parts : "");
+        row.innerHTML = '<span></span><span class="swatch" style="background:#' + r.c.colour.getHexString() + '"></span>'
+          + '<button type="button" title="Show this corridor alone">' + name + "</button>"
+          + '<span class="figures" title="room around the median; turn of the median over the chosen stations; route">'
+          + r.c.room.toFixed(1) + " m · " + r.c[state.window].toFixed(1) + " °/30 m · route " + (r.c.route + 1) + "</span>";
+        row.querySelector("button").addEventListener("click", function () {
+          state.soloCorridor = state.soloCorridor === key ? null : key;
+          update();
+        });
+        corridorList.appendChild(row);
+      });
+    }
+
+    // ---- the bundle list ------------------------------------------------------------------------------
+    var bundleList = document.getElementById("bundleList");
+    function listBundles(pair) {
+      var rows = [];
+      pair.forEach(function (one) {
+        if (!state.shown[one.alternative]) { return; }
+        var members = {};
+        one.streamlines.forEach(function (s) { (members[s.b] = members[s.b] || []).push(s); });
+        (one.bundleSizes || []).forEach(function (size, b) {
+          var list = members[b] || [];
+          if (!bigEnough(one, b)) { return; }
+          rows.push({ one: one, b: b, size: size, kept: list.filter(passes).length,
+                      gentlest: Math.min.apply(null, list.map(function (s) { return s.c120; })) });
+        });
+      });
+      rows.sort(function (x, y) {
+        var a = slotOfBundle[bundleKey(x.one, x.b)] || 99, b = slotOfBundle[bundleKey(y.one, y.b)] || 99;
+        return a - b || y.size - x.size;
+      });
+      var allBundles = 0;
+      pair.forEach(function (one) { if (state.shown[one.alternative]) { allBundles += (one.bundleSizes || []).length; } });
+      var shownBundles = rows.length, colouredBundles = rows.filter(function (r) { return slotOfBundle[bundleKey(r.one, r.b)]; }).length;
+      document.getElementById("bundleSummary").textContent = (shownBundles === allBundles
+          ? shownBundles + " bundles for the alternatives on show, "
+          : shownBundles + " of " + allBundles + " bundles for the alternatives on show are large enough, ")
+        + colouredBundles + " with their own colour. Paths in a bundle travel together the whole way.";
+      bundleList.innerHTML = "";
+      rows.forEach(function (r) {
+        var key = bundleKey(r.one, r.b);
+        var row = document.createElement("div");
+        row.className = "bundle" + (state.solo === key ? " solo" : "") + (state.hiddenBundles[key] && !state.solo ? " off" : "");
+        row.setAttribute("role", "listitem");
+        var name = (r.one.parent ? "Sidetrack" : "Slot") + " · bundle " + (r.b + 1);
+        row.innerHTML = '<input type="checkbox" id="bundle-' + key.replace(":", "-") + '" aria-label="Show ' + name + '"'
+          + (state.hiddenBundles[key] ? "" : " checked") + (state.solo ? " disabled" : "") + ">"
+          + '<span class="swatch" style="background:' + css(bundleToken(r.one, r.b)) + '"></span>'
+          + "<button type=\"button\" title=\"Show this bundle alone\">" + name + "</button>"
+          + '<span class="figures" title="paths within the filters, of all the paths in the bundle; and the sharpest turn of the gentlest path, over 120 m stations">'
+          + (r.kept === r.size ? r.size : r.kept + " of " + r.size) + (r.size === 1 ? " path" : " paths")
+          + " · " + (isFinite(r.gentlest) ? r.gentlest.toFixed(1) : "—") + " °/30 m</span>";
+        row.querySelector("input").addEventListener("change", function (e) {
+          state.hiddenBundles[key] = !e.target.checked;
+          update();
+        });
+        row.querySelector("button").addEventListener("click", function () {
+          state.solo = state.solo === key ? null : key;
+          update();
+        });
+        bundleList.appendChild(row);
+      });
+    }
+    var room = document.getElementById("room");
+    var roomValue = document.getElementById("roomValue");
+    room.addEventListener("input", function () {
+      state.minRoom = parseFloat(room.value);
+      roomValue.textContent = state.minRoom > 0 ? "≥ " + state.minRoom.toFixed(1) + " m" : "any";
+      update();
+    });
+    [["layerCorridors", "corridors"], ["layerMedians", "medians"], ["layerDraws", "draws"], ["layerStreamlines", "streamlines"],
+     ["layerWells", "wells"]]
+      .forEach(function (pair) {
+        document.getElementById(pair[0]).addEventListener("change", function (e) {
+          state.layers[pair[1]] = e.target.checked;
+          update();
+        });
+      });
+    var bundleShare = document.getElementById("bundleShare");
+    var bundleShareValue = document.getElementById("bundleShareValue");
+    bundleShare.addEventListener("input", function () {
+      state.minShare = parseFloat(bundleShare.value);
+      bundleShareValue.textContent = state.minShare > 0 ? "≥ " + state.minShare.toFixed(1) + " %" : "all";
+      // a soloed bundle that falls below the limit would leave nothing on show
+      if (state.solo) {
+        var parts = state.solo.split(":");
+        if (!bigEnough(data.cases[+parts[0]], +parts[1])) { state.solo = null; }
+      }
+      update();
+    });
+    document.getElementById("bundlesAll").addEventListener("click", function () {
+      state.hiddenBundles = {}; state.solo = null; update();
+    });
+    document.getElementById("bundlesNone").addEventListener("click", function () {
+      var key = spaceKeys[state.space];
+      spaces[key].forEach(function (one) {
+        (one.bundleSizes || []).forEach(function (size, b) { state.hiddenBundles[bundleKey(one, b)] = true; });
+      });
+      state.solo = null;
+      update();
+    });
+
+    function quantile(values, q) {
+      if (!values.length) { return NaN; }
+      var sorted = values.slice().sort(function (a, b) { return a - b; });
+      return sorted[Math.min(sorted.length - 1, Math.floor(q * (sorted.length - 1)))];
+    }
+    function fmt(x) { return isNaN(x) ? "—" : x.toFixed(1); }
+
+    var alternatives = document.getElementById("alternatives");
+    function describe(pair) {
+      alternatives.innerHTML = "";
+      pair.forEach(function (one) {
+        var shown = one.streamlines.filter(function (s) { return passes(s) && passesBundle(one, s); });
+        var c30 = one.streamlines.map(function (s) { return s.c30; });
+        var c120 = one.streamlines.map(function (s) { return s.c120; });
+        var label = document.createElement("label");
+        label.className = "alt" + (state.shown[one.alternative] ? "" : " off");
+        label.innerHTML =
+          '<input type="checkbox" id="alt-' + one.alternative + '"' + (state.shown[one.alternative] ? " checked" : "") + ">"
+          + '<span class="title"><span class="swatch" style="background:' + css(one.parent ? "--side" : "--slot")
+          + '"></span>' + one.label + "</span>"
+          + "<dl>"
+          + "<dt>Reached the target</dt><dd>" + one.streamlines.length + " / " + one.launched + "</dd>"
+          + "<dt>Within the filters</dt><dd>" + shown.length + "</dd>"
+          + "<dt>Gentlest, 30 m / 120 m</dt><dd>" + fmt(Math.min.apply(null, c30)) + " / " + fmt(Math.min.apply(null, c120)) + "</dd>"
+          + "<dt>Median, 30 m / 120 m</dt><dd>" + fmt(quantile(c30, 0.5)) + " / " + fmt(quantile(c120, 0.5)) + "</dd>"
+          + (hasFaults
+             ? "<dt>Cross a fault</dt><dd>" + one.streamlines.filter(function (s) { return s.faults.length; }).length + "</dd>"
+               + "<dt>Worst crossing, median</dt><dd>" + fmt(quantile(one.streamlines.filter(function (s) {
+                   return s.faults.length; }).map(function (s) { return s.obl; }), 0.5)) + "°</dd>"
+             : "")
+          + (hasCorridors
+             ? "<dt>Corridors within the filters</dt><dd>" + (one.corridors || []).filter(function (c) { return passesCorridor(one, c); }).length
+               + " / " + (one.corridors || []).length + "</dd>"
+               + "<dt>Roomiest corridor</dt><dd>" + fmt(Math.max.apply(null, [0].concat((one.corridors || [])
+                   .filter(function (c) { return passesCorridor(one, c); }).map(function (c) { return c.room; })))) + " m</dd>"
+             : "")
+          + "<dt>Solved in</dt><dd>" + one.seconds.toFixed(0) + " s</dd>"
+          + "</dl>";
+        label.querySelector("input").addEventListener("change", function (e) {
+          state.shown[one.alternative] = e.target.checked;
+          update();
+        });
+        alternatives.appendChild(label);
+      });
+      var legend = document.getElementById("legend");
+      var excluded = pair.filter(function (one) { return state.shown[one.alternative] && one.excluded && one.excluded.length; });
+      legend.innerHTML =
+        '<span><i style="background:' + css("--wellbore") + '"></i>Uncertainty volume, 99 %</span>'
+        + '<span><i style="background:' + css("--target") + '"></i>Target</span>'
+        + (hasFaults ? '<span><i style="background:' + css("--fault") + '"></i>Fault, solid where a path on show goes through it</span>' : "")
+        + (excluded.length
+           ? '<span class="hint">' + excluded[0].excluded.join(", ") + " is not a constraint for its own sidetrack"
+             + (state.shown[0] ? ", but it is for the slot path, so it stays solid." : "; it is drawn as faint rings.")
+             + "</span>"
+           : "");
+    }
+
+    var histogram = document.getElementById("histogram");
+    function drawHistogram(pair) {
+      var key = state.window, W = 300, H = 120, left = 26, right = 8, top = 8, bottom = 22;
+      var values = [];
+      pair.forEach(function (one) { one.streamlines.forEach(function (s) { values.push(s[key]); }); });
+      var top90 = quantile(values, 0.98);
+      var hi = Math.max(10, Math.min(SLIDER_ANY, Math.ceil((isNaN(top90) ? 10 : top90) / 5) * 5));
+      var bins = 40, width = hi / bins;
+      var counts = pair.map(function (one) {
+        var c = new Array(bins).fill(0);
+        if (state.shown[one.alternative]) {
+          one.streamlines.forEach(function (s) { c[Math.min(bins - 1, Math.floor(s[key] / width))]++; });
+        }
+        return c;
+      });
+      var most = 1;
+      counts.forEach(function (c) { c.forEach(function (n) { if (n > most) { most = n; } }); });
+      function x(v) { return left + (W - left - right) * v / hi; }
+      function y(n) { return top + (H - top - bottom) * (1 - n / most); }
+      var svg = "";
+      for (var t = 0; t <= hi; t += hi > 20 ? 10 : 5) {
+        svg += '<line x1="' + x(t) + '" x2="' + x(t) + '" y1="' + top + '" y2="' + (H - bottom) + '" stroke="' + css("--line") + '"/>';
+        svg += '<text x="' + x(t) + '" y="' + (H - bottom + 13) + '" text-anchor="middle">' + t + "</text>";
+      }
+      svg += '<text x="' + (W - right) + '" y="' + (H - 1) + '" text-anchor="end">°/30 m</text>';
+      svg += '<text x="' + (left - 4) + '" y="' + (top + 8) + '" text-anchor="end">' + most + "</text>";
+      svg += '<text x="' + (left - 4) + '" y="' + (H - bottom) + '" text-anchor="end">0</text>';
+      pair.forEach(function (one, k) {
+        if (!state.shown[one.alternative]) { return; }
+        var fill = css(one.parent ? "--side" : "--slot");
+        var d = "M" + x(0) + "," + y(0);
+        counts[k].forEach(function (n, b) { d += " L" + x(b * width) + "," + y(n) + " L" + x((b + 1) * width) + "," + y(n); });
+        d += " L" + x(hi) + "," + y(0) + " Z";
+        svg += '<path d="' + d + '" fill="' + fill + '" fill-opacity="0.28" stroke="' + fill + '" stroke-width="1.2"/>';
+      });
+      if (state.limit < SLIDER_ANY) {
+        var lx = x(Math.min(hi, state.limit));
+        svg += '<line x1="' + lx + '" x2="' + lx + '" y1="' + top + '" y2="' + (H - bottom) + '" stroke="' + css("--ink") + '" stroke-width="1.5" stroke-dasharray="3 2"/>';
+      }
+      svg += '<line x1="' + left + '" x2="' + (W - right) + '" y1="' + (H - bottom) + '" y2="' + (H - bottom) + '" stroke="' + css("--muted") + '"/>';
+      histogram.innerHTML = svg;
+    }
+
+    // ---- controls ---------------------------------------------------------------------------------------
+    function press(ids, active) {
+      ids.forEach(function (id) { document.getElementById(id).setAttribute("aria-pressed", id === active ? "true" : "false"); });
+    }
+    spaceKeys.forEach(function (key, k) {
+      document.getElementById("space-" + key).addEventListener("click", function () {
+        state.space = k;
+        state.solo = null;
+        state.soloCorridor = null;
+        state.soloRoute = null;
+        press(spaceKeys.map(function (s) { return "space-" + s; }), "space-" + key);
+        frame(spaces[key]);
+        update();
+      });
+    });
+    var slider = document.getElementById("curvature");
+    var sliderValue = document.getElementById("curvatureValue");
+    slider.addEventListener("input", function () {
+      state.limit = parseFloat(slider.value);
+      sliderValue.textContent = state.limit >= SLIDER_ANY ? "any" : state.limit.toFixed(1) + " °/30 m";
+      update();
+    });
+    ["30", "120"].forEach(function (w) {
+      document.getElementById("window-" + w).addEventListener("click", function () {
+        state.window = "c" + w;
+        press(["window-30", "window-120"], "window-" + w);
+        paint();
+        update();
+      });
+    });
+    var colourButtons = [["colour-route", "route"], ["colour-bundle", "bundle"], ["colour-alt", "alt"], ["colour-curv", "curv"], ["colour-fault", "fault"]];
+    press(colourButtons.map(function (b) { return b[0]; }), "colour-" + state.colourBy);
+    colourButtons.forEach(function (pair) {
+      document.getElementById(pair[0]).addEventListener("click", function () {
+        state.colourBy = pair[1];
+        press(colourButtons.map(function (b) { return b[0]; }), pair[0]);
+        document.getElementById("ramp").hidden = state.colourBy === "alt" || state.colourBy === "bundle" || state.colourBy === "route";
+        document.getElementById("rampScale").innerHTML = state.colourBy === "fault"
+          ? "<span>0°</span><span>20°</span><span>40°</span><span>60°+ off square</span>"
+          : "<span>0</span><span>5</span><span>10</span><span>15+ °/30 m</span>";
+        paint();
+        update();
+      });
+    });
+    var obliquity = document.getElementById("obliquity");
+    var obliquityValue = document.getElementById("obliquityValue");
+    obliquity.addEventListener("input", function () {
+      state.obliquity = parseFloat(obliquity.value);
+      obliquityValue.textContent = state.obliquity >= 90 ? "any" : state.obliquity.toFixed(0) + "°";
+      update();
+    });
+    document.getElementById("noFault").addEventListener("change", function (e) { state.noFault = e.target.checked; update(); });
+    document.getElementById("gentlest").addEventListener("change", function (e) { state.gentlest = e.target.checked; update(); });
+
+    // ---- camera -----------------------------------------------------------------------------------------
+    var yaw = 0.75, pitch = 0.35, distance = 2000, focus = new THREE.Vector3();
+    function place() {
+      var cp = Math.cos(pitch), sp = Math.sin(pitch);
+      camera.position.set(focus.x + distance * cp * Math.sin(yaw), focus.y + distance * sp, focus.z + distance * cp * Math.cos(yaw));
+      camera.lookAt(focus);
+    }
+    function frame(pair) {
+      var b = new THREE.Box3();
+      pair.forEach(function (one) {
+        one.streamlines.forEach(function (s) {
+          for (var i = 0; i < s.count; i += 3) { b.expandByPoint(toScene([s.p[3 * i], s.p[3 * i + 1], s.p[3 * i + 2]])); }
+        });
+        one.target.forEach(function (p) { b.expandByPoint(toScene(p)); });
+      });
+      b.getCenter(focus);
+      distance = b.getSize(new THREE.Vector3()).length() * 1.05;
+      place();
+    }
+    var views = { iso: [0.75, 0.35], north: [0, 0.02], west: [Math.PI / 2, 0.02], plan: [0, 1.55] };
+    Array.prototype.forEach.call(document.querySelectorAll("[data-view]"), function (button) {
+      button.addEventListener("click", function () {
+        yaw = views[button.dataset.view][0]; pitch = views[button.dataset.view][1]; place();
+      });
+    });
+    var spinButton = document.getElementById("spin");
+    spinButton.addEventListener("click", function () {
+      state.spin = !state.spin;
+      spinButton.setAttribute("aria-pressed", state.spin ? "true" : "false");
+    });
+
+    var pointers = {}, lastX = 0, lastY = 0, panning = false, pinch = 0;
+    canvas.addEventListener("pointerdown", function (e) {
+      canvas.setPointerCapture(e.pointerId);
+      pointers[e.pointerId] = { x: e.clientX, y: e.clientY };
+      panning = e.button === 2 || e.shiftKey;
+      lastX = e.clientX; lastY = e.clientY;
+      var ids = Object.keys(pointers);
+      if (ids.length === 2) {
+        var a = pointers[ids[0]], b = pointers[ids[1]];
+        pinch = Math.hypot(a.x - b.x, a.y - b.y);
+      }
+    });
+    canvas.addEventListener("pointermove", function (e) {
+      if (!pointers[e.pointerId]) { return; }
+      pointers[e.pointerId] = { x: e.clientX, y: e.clientY };
+      var ids = Object.keys(pointers);
+      if (ids.length === 2) {
+        var a = pointers[ids[0]], b = pointers[ids[1]], now = Math.hypot(a.x - b.x, a.y - b.y);
+        if (pinch > 0 && now > 0) { distance = Math.max(50, distance * pinch / now); place(); }
+        pinch = now;
+        return;
+      }
+      var dx = e.clientX - lastX, dy = e.clientY - lastY;
+      lastX = e.clientX; lastY = e.clientY;
+      if (panning) {
+        var right = new THREE.Vector3().setFromMatrixColumn(camera.matrix, 0);
+        var up = new THREE.Vector3().setFromMatrixColumn(camera.matrix, 1);
+        var scale = distance / canvas.clientHeight;
+        focus.addScaledVector(right, -dx * scale).addScaledVector(up, dy * scale);
+      } else {
+        yaw -= dx * 0.006;
+        pitch = Math.max(-1.55, Math.min(1.55, pitch + dy * 0.006));
+      }
+      place();
+    });
+    function release(e) { delete pointers[e.pointerId]; pinch = 0; }
+    canvas.addEventListener("pointerup", release);
+    canvas.addEventListener("pointercancel", release);
+    canvas.addEventListener("contextmenu", function (e) { e.preventDefault(); });
+    canvas.addEventListener("wheel", function (e) {
+      e.preventDefault();
+      distance = Math.max(50, distance * Math.exp(e.deltaY * 0.001));
+      place();
+    }, { passive: false });
+
+    function resize() {
+      var w = canvas.clientWidth, h = canvas.clientHeight;
+      if (!w || !h) { return; }
+      if (canvas.width !== Math.floor(w * renderer.getPixelRatio()) || canvas.height !== Math.floor(h * renderer.getPixelRatio())) {
+        renderer.setSize(w, h, false);
+      }
+      camera.aspect = w / h;
+      camera.updateProjectionMatrix();
+    }
+    function retint() {
+      scene.background = colour("--scene");
+      tinted.forEach(function (t) { t.material.color.set(css(t.token)); });
+      paint();
+      update();
+    }
+    if (window.matchMedia) {
+      var media = window.matchMedia("(prefers-color-scheme: dark)");
+      if (media.addEventListener) { media.addEventListener("change", retint); }
+    }
+    new MutationObserver(retint).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+
+    var reduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    retint();
+    frame(spaces[spaceKeys[0]]);
+    (function loop() {
+      if (state.spin && !reduced) { yaw += 0.0018; place(); }
+      resize();
+      renderer.render(scene, camera);
+      requestAnimationFrame(loop);
+    })();
+  }
+})();
+</script>
