@@ -20,6 +20,8 @@ Together they made a Robertson–Stiff laminar solve 2 to 5 times faster than in
 
 In NORCE Models' `FrictionModelCostBenchmarks`, a Robertson–Stiff laminar solve through `Evaluate` now costs the same as Models' own Newton solver, 250–330 ns. With 1.1.0 it was about 40 % slower. The Herschel–Bulkley all-regime friction call costs 25–40 % less than with 1.1.0.
 
+**1.2.0** adds least-squares fits of the Robertson–Stiff and Quemada laws, `RheogramFitting.FitRobertsonStiff` and `FitQuemada`. `RheogramFit` has a new property, `Converged`. Nothing else changes.
+
 ## Contents
 
 ### Rheological laws (`IRheologicalLaw`)
@@ -79,7 +81,12 @@ Deterministic least-squares fits to (γ̇, τ) pairs, returning the law and χ²
 - `FitPowerLaw`: least squares in τ, grid and golden-section search over n in [0.01, 2].
 - `FitHerschelBulkley`: Mullineux's method as commonlib's `FitToFast`; τy < 0 gives the least-squares power law with τy = 0.
 
-No fit returns a negative yield stress. Robertson–Stiff and Quemada fits are planned after 1.0.
+- `FitRobertsonStiff`: A, B and C, with 0.01 ≤ B ≤ 2 and C ≥ 0. Started from the best points of a coarse grid. Under 1 ms per fit.
+- `FitQuemada`: η∞, γ̇c, p and χ, with 0 ≤ χ ≤ 1 and 0.01 ≤ p ≤ 1 (shear-thinning), within the limit where τ does not decrease with γ̇. Started from the best points of a coarse grid. About 5 ms per fit.
+
+No fit returns a negative yield stress or uses random numbers. The last two use a bounded Levenberg–Marquardt search. `Converged` is false when it stopped at its iteration limit; this happens mostly for Quemada fits of power-law-like data, where γ̇c runs off towards infinity while the curve hardly changes.
+
+**Quemada parameters** can be poorly determined although the curve is not: with six rheometer speeds, γ̇c, p and η∞ trade off. Four readings are fitted exactly, noise included. Use the fitted stresses in the measured range rather than the parameters, and do not rely on the curve below the lowest rate.
 
 ## Building and testing
 

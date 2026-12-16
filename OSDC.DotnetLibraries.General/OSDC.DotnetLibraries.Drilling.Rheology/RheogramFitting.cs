@@ -3,11 +3,15 @@ namespace OSDC.DotnetLibraries.Drilling.Rheology;
 /// <summary>A law fitted to a rheogram, with the χ² of the fit.</summary>
 /// <param name="Law">The fitted law.</param>
 /// <param name="ChiSquare">Σ((τi − τ(γ̇i))/σi)², with σi = 1 Pa when no standard deviations are given (the residual sum of squares).</param>
-public sealed record RheogramFit(IRheologicalLaw Law, double ChiSquare);
+public sealed record RheogramFit(IRheologicalLaw Law, double ChiSquare)
+{
+    /// <summary>False only when an iterative fit stopped at its iteration limit. The other fits always converge.</summary>
+    public bool Converged { get; init; } = true;
+}
 
 /// <summary>
 /// Deterministic least-squares fits to rheograms, pairs of shear rate γ̇ &gt; 0 [1/s] and shear stress τ [Pa]
-/// (level A of the migration plan: Newtonian, Bingham, power law, Herschel–Bulkley). Every fit minimizes the unweighted sum of
+/// for the six laws of the package. Every fit minimizes the unweighted sum of
 /// squared shear-stress residuals; standard deviations, when given, only enter the reported χ².
 /// No fit returns a negative yield stress: when the unconstrained optimum has τy &lt; 0, the constrained optimum lies on
 /// τy = 0 and the fit without yield stress is returned.
@@ -115,6 +119,48 @@ public static class RheogramFitting
         return new RheogramFit(law, ChiSquare(law, shearRates, shearStresses, standardDeviations));
     }
 
+    /// <summary>
+    /// Robertson–Stiff fit τ = A·(γ̇ + C)^B by least squares over all points, with 0.01 ≤ B ≤ 2 and C ≥ 0.
+    /// Bounded Levenberg–Marquardt searches run from the best points of a coarse grid, without random numbers.
+    /// Needs three distinct shear rates. Returns null when no positive A is found.
+    /// </summary>
+    public static RheogramFit? FitRobertsonStiff(IReadOnlyList<double> shearRates, IReadOnlyList<double> shearStresses,
+        IReadOnlyList<double>? standardDeviations = null)
+    {
+        Validate(shearRates, shearStresses, standardDeviations, 3);
+        RequireDistinctRates(shearRates, 3);
+        if (RobertsonStiffFitting.Fit(shearRates, shearStresses, MinimumFlowBehaviourIndex, MaximumFlowBehaviourIndex)
+            is not (RobertsonStiffLaw law, bool converged))
+        {
+            return null;
+        }
+        return new RheogramFit(law, ChiSquare(law, shearRates, shearStresses, standardDeviations)) { Converged = converged };
+    }
+
+    /// <summary>
+    /// Quemada fit τ = η∞·γ̇·((1 + x)/(χ + x))², x = (γ̇/γ̇c)^p, by least squares in η∞, γ̇c, p and χ, with 0 ≤ χ ≤ 1 and
+    /// 0.01 ≤ p ≤ 1, within the limit where τ does not decrease with γ̇. It therefore describes shear-thinning fluids; for a
+    /// shear-thickening rheogram it gives a Newtonian-like law. Bounded Levenberg–Marquardt searches run from the best points of a
+    /// coarse grid, without random numbers.
+    /// Needs four distinct shear rates. Returns null when no positive viscosity is found.
+    /// <para>
+    /// The parameters can be poorly determined although the curve is not: γ̇c, p and η∞ trade off when the rates cover few
+    /// decades, χ needs rates low enough to show the viscosity at rest, and for a power law γ̇c runs off towards infinity.
+    /// Judge the fit by its stresses in the measured range, not by the parameters.
+    /// </para>
+    /// </summary>
+    public static RheogramFit? FitQuemada(IReadOnlyList<double> shearRates, IReadOnlyList<double> shearStresses,
+        IReadOnlyList<double>? standardDeviations = null)
+    {
+        Validate(shearRates, shearStresses, standardDeviations, 4);
+        RequireDistinctRates(shearRates, 4);
+        if (QuemadaFitting.Fit(shearRates, shearStresses) is not (QuemadaLaw law, bool converged))
+        {
+            return null;
+        }
+        return new RheogramFit(law, ChiSquare(law, shearRates, shearStresses, standardDeviations)) { Converged = converged };
+    }
+
     /// <summary>Σ((τi − τ(γ̇i))/σi)², with σi = 1 when no standard deviations are given.</summary>
     public static double ChiSquare(IRheologicalLaw law, IReadOnlyList<double> shearRates, IReadOnlyList<double> shearStresses,
         IReadOnlyList<double>? standardDeviations = null)
@@ -161,6 +207,14 @@ public static class RheogramFitting
             {
                 throw new ArgumentException($"Standard deviation {i} must be positive and finite.", nameof(standardDeviations));
             }
+        }
+    }
+
+    private static void RequireDistinctRates(IReadOnlyList<double> shearRates, int count)
+    {
+        if (shearRates.Distinct().Count() < count)
+        {
+            throw new ArgumentException($"The rheogram needs at least {count} distinct shear rates.", nameof(shearRates));
         }
     }
 

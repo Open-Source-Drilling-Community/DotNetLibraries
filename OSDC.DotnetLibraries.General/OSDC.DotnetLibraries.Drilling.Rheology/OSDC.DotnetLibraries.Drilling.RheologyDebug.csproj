@@ -18,6 +18,12 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleTo">
+      <_Parameter1>OSDC.DotnetLibraries.Drilling.Rheology.UnitTest</_Parameter1>
+    </AssemblyAttribute>
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\OSDC.DotnetLibraries.General.Common\OSDC.DotnetLibraries.General.Common.csproj" />
   </ItemGroup>
 
