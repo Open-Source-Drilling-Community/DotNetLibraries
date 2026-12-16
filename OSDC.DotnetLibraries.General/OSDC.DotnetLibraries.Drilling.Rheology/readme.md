@@ -22,6 +22,8 @@ In NORCE Models' `FrictionModelCostBenchmarks`, a Robertson–Stiff laminar solv
 
 **1.2.0** adds least-squares fits of the Robertson–Stiff and Quemada laws, `RheogramFitting.FitRobertsonStiff` and `FitQuemada`. `RheogramFit` has a new property, `Converged`. Nothing else changes.
 
+**1.3.0** adds corrections of rheometer readings, `CouetteRheometer` and `RheometerCorrection`. Nothing else changes.
+
 ## Contents
 
 ### Rheological laws (`IRheologicalLaw`)
@@ -87,6 +89,24 @@ Deterministic least-squares fits to (γ̇, τ) pairs, returning the law and χ²
 No fit returns a negative yield stress or uses random numbers. The last two use a bounded Levenberg–Marquardt search. `Converged` is false when it stopped at its iteration limit; this happens mostly for Quemada fits of power-law-like data, where γ̇c runs off towards infinity while the curve hardly changes.
 
 **Quemada parameters** can be poorly determined although the curve is not: with six rheometer speeds, γ̇c, p and η∞ trade off. Four readings are fitted exactly, noise included. Use the fitted stresses in the measured range rather than the parameters, and do not rely on the curve below the lowest rate.
+
+### Rheometer corrections (`CouetteRheometer`, `RheometerCorrection`)
+
+A concentric-cylinder rheometer such as the Fann 35 measures a torque at each speed. The usual conversion to shear rate and stress assumes a Newtonian fluid. For drilling muds it gives too low shear rates and too high stresses, most of all at the lowest speeds.
+
+`RheometerCorrection.Correct(rheometer, angularSpeeds, torques)` returns the corrected flow curve at the bob and the Herschel–Bulkley law fitted to it. Other laws can be fitted to the same flow curve with `RheogramFitting`.
+
+```csharp
+double[] speeds = new[] { 3.0, 6.0, 100.0, 200.0, 300.0, 600.0 }.Select(rpm => rpm * Math.PI / 30.0).ToArray(); // rad/s
+CorrectedRheogram? corrected = RheometerCorrection.Correct(CouetteRheometer.FannR1B1, speeds, torques);          // N·m
+```
+
+- **Shear rate** (Krieger and Elrod 1953; Skadsem and Saasen 2019): from Ω = ½∫γ̇(τ)/τ dτ across the gap, also when part of the gap is unyielded.
+- **End effect** (Lac and Parry 2017): τ = T/(2π·r₁²·L·(1 + φ)), with their φ(n, B), B = τy/(K·Ωⁿ), for the Fann 35 combinations R1B1, R1B2 and R1B5. They are recognised by their dimensions. Other rheometers use the constant given to the constructor.
+- **φ is the whole end effect.** It replaces the conventional 0.064 and must not be applied on top of it. Stresses that were converted with a constant factor, including dial readings converted with 0.511 Pa per degree, already contain it. Convert them back with `CouetteRheometer.Torque(shearStress, 0.064)`.
+- **Limits:** φ was fitted at low Reynolds number and for fluids without thixotropy. `Correct` returns null when no Herschel–Bulkley law fits the readings, for example when the torque falls with the speed.
+
+References: Krieger and Elrod, J. Appl. Phys. 24 (1953) 134; Skadsem and Saasen, Appl. Rheol. 29 (2019) 173, doi 10.1515/arh-2019-0015; Lac and Parry, J. Rheol. 61 (2017) 833, doi 10.1122/1.4986925.
 
 ## Building and testing
 

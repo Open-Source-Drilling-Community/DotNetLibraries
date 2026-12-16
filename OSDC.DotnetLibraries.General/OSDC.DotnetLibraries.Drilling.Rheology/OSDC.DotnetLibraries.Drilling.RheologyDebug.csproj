@@ -4,11 +4,11 @@
     <TargetFramework>net8.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
-    <Version>1.2.0</Version>
+    <Version>1.3.0</Version>
     <Title>Drilling-fluid rheology and conduit friction</Title>
     <Authors>NORCE Norwegian Research Centre</Authors>
     <Company>NORCE Norwegian Research Centre</Company>
-    <Description>Drilling-fluid rheological laws (Newtonian, Bingham, power law, Herschel-Bulkley, Robertson-Stiff, Quemada), laminar pipe and narrow-slot flow, Metzner-Reed Reynolds numbers, Guillot regime limits, Dodge-Metzner turbulent friction with Reed-Pilehvari roughness, interpolation between fits at several pressures and temperatures, and least-squares rheogram fits. SI units throughout.</Description>
+    <Description>Drilling-fluid rheological laws (Newtonian, Bingham, power law, Herschel-Bulkley, Robertson-Stiff, Quemada), laminar pipe and narrow-slot flow, Metzner-Reed Reynolds numbers, Guillot regime limits, Dodge-Metzner turbulent friction with Reed-Pilehvari roughness, interpolation between fits at several pressures and temperatures, least-squares rheogram fits, and corrections of concentric-cylinder rheometer readings for non-Newtonian flow and end effects. SI units throughout.</Description>
     <PackageLicenseFile>LICENSE</PackageLicenseFile>
     <PackageReadmeFile>readme.md</PackageReadmeFile>
     <PackageTags>drilling;rheology;hydraulics;friction;herschel-bulkley</PackageTags>
