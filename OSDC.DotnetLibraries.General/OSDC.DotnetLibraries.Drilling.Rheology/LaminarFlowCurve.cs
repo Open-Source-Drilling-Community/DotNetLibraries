@@ -47,17 +47,27 @@ public readonly record struct LaminarFlowCurvePoint(double WallShearStress, doub
 /// pipe γ̇N = 4·I₂/τw³, slot γ̇N = 3·I₁/τw², with I_k the law's <see cref="IRheologicalLaw.ShearStressMoment"/>,
 /// evaluated through the law's <see cref="IRheologicalLaw.NominalShearRate"/>.
 /// The inverse is solved for the excess s = τw − τy by Newton's method with the analytic derivative
-/// dγ̇N/dτw = (c·γ̇w − (c − 1)·γ̇N)/τw (c = 4 pipe, 3 slot), safeguarded by bisection. n′ = 1/(c·γ̇w/γ̇N − (c − 1)).
+/// dγ̇N/dτw = (c·γ̇w − (c − 1)·γ̇N)/τw (c = 4 pipe, 3 slot), safeguarded by bisection, from the law's starting estimate
+/// (a power-law Rabinowitsch–Mooney estimate for the Robertson–Stiff and Herschel–Bulkley laws).
+/// It stops when the relative residual in γ̇N is below 1e-15 or the Newton step is below 1e-12 of s; the convergence is then
+/// quadratic, so the stress is accurate to roundoff. n′ = 1/(c·γ̇w/γ̇N − (c − 1)), with γ̇w from the last iteration.
 /// </summary>
 public sealed class ExactLaminarFlowCurve : ILaminarFlowCurve
 {
+    private const int MaximumIterations = 2300;
+    private const double ResidualTolerance = 1e-15;
+    private const double StepTolerance = 1e-12;
+
     private readonly double _c;
     private readonly int _order;
+    // The law's internal fast path, when it derives from RheologicalLaw; otherwise the public interface is used
+    private readonly RheologicalLaw? _law;
 
     /// <summary>Creates the flow curve of a law in a conduit shape.</summary>
     public ExactLaminarFlowCurve(IRheologicalLaw law, ConduitShape shape)
     {
         Law = law ?? throw new ArgumentNullException(nameof(law));
+        _law = law as RheologicalLaw;
         Shape = shape;
         _c = shape == ConduitShape.Pipe ? 4.0 : 3.0;
         _order = shape == ConduitShape.Pipe ? 2 : 1;
@@ -91,7 +101,7 @@ public sealed class ExactLaminarFlowCurve : ILaminarFlowCurve
         {
             return 0.0;
         }
-        double stress = Law.YieldStress + SolveExcess(Math.Abs(nominalShearRate));
+        double stress = Law.YieldStress + SolveExcess(Math.Abs(nominalShearRate), out _);
         return nominalShearRate < 0.0 ? -stress : stress;
     }
 
@@ -111,8 +121,8 @@ public sealed class ExactLaminarFlowCurve : ILaminarFlowCurve
             }
             rate = 1e-9;
         }
-        double stress = Law.YieldStress + SolveExcess(rate);
-        return FlowBehaviourIndexAt(stress, rate);
+        SolveExcess(rate, out double flowBehaviourIndex);
+        return flowBehaviourIndex;
     }
 
     /// <inheritdoc/>
@@ -127,49 +137,40 @@ public sealed class ExactLaminarFlowCurve : ILaminarFlowCurve
         {
             return new LaminarFlowCurvePoint(0.0, FlowBehaviourIndex(0.0));
         }
-        double rate = Math.Abs(nominalShearRate);
-        double stress = Law.YieldStress + SolveExcess(rate);
-        double flowBehaviourIndex = FlowBehaviourIndexAt(stress, rate);
+        double stress = Law.YieldStress + SolveExcess(Math.Abs(nominalShearRate), out double flowBehaviourIndex);
         return new LaminarFlowCurvePoint(nominalShearRate < 0.0 ? -stress : stress, flowBehaviourIndex);
     }
 
-    /// <summary>n′ at a wall stress τw and the matching nominal rate γ̇N.</summary>
-    internal double FlowBehaviourIndexAt(double wallShearStress, double nominalShearRate)
-    {
-        double wallRate = Law.ShearRate(wallShearStress);
-        double denominator = _c * wallRate / nominalShearRate - (_c - 1.0);
-        return denominator > 0.0 ? 1.0 / denominator : Numeric.UNDEF_DOUBLE;
-    }
-
-    /// <summary>Excess s = τw − τy [Pa] at the nominal rate γ̇N &gt; 0.</summary>
-    internal double SolveExcess(double nominalShearRate)
+    /// <summary>
+    /// Excess s = τw − τy [Pa] at the nominal rate γ̇N &gt; 0, and n′ there. The bracket starts open above, (0, ∞): a Newton
+    /// step above the largest stress tried so far is taken as is, and the stress doubles when the step is unusable.
+    /// </summary>
+    internal double SolveExcess(double nominalShearRate, out double flowBehaviourIndex)
     {
         double tauY = Law.YieldStress;
+        double estimate = _law != null ? _law.WallShearStressEstimate(_order, nominalShearRate) : Law.ShearStress(nominalShearRate);
+        double s = estimate - tauY;
+        if (!(s > 0.0) || double.IsInfinity(s))
+        {
+            s = Math.Max(1e-6, 1e-6 * tauY);
+        }
         double low = 0.0;
-        double high = Law.ShearStress(nominalShearRate) - tauY;
-        if (!(high > 0.0) || double.IsInfinity(high))
+        double high = double.PositiveInfinity;
+        double wallRate = 0.0;
+        for (int count = 0; count < MaximumIterations; count++)
         {
-            high = Math.Max(1e-6, 1e-6 * tauY);
-        }
-        int count = 0;
-        while (NominalOfStress(tauY + high) < nominalShearRate && count++ < 2000)
-        {
-            low = high;
-            high *= 2.0;
-        }
-        // No finite stress carries the rate, for example when the stress overflows: undefined rather than a wrong value
-        if (!(NominalOfStress(tauY + high) >= nominalShearRate) || double.IsInfinity(high))
-        {
-            return Numeric.UNDEF_DOUBLE;
-        }
-        double s = 0.5 * (low + high);
-        for (count = 0; count < 300; count++)
-        {
-            double stress = tauY + s;
-            double nominal = NominalOfStress(stress);
-            double residual = nominal - nominalShearRate;
-            if (residual == 0.0 || Math.Abs(residual) <= 1e-15 * nominalShearRate)
+            // No finite stress carries the rate, for example when the stress overflows: undefined rather than a wrong value
+            if (double.IsInfinity(s))
             {
+                flowBehaviourIndex = Numeric.UNDEF_DOUBLE;
+                return Numeric.UNDEF_DOUBLE;
+            }
+            double stress = tauY + s;
+            double nominal = NominalAndWallShearRate(stress, out wallRate);
+            double residual = nominal - nominalShearRate;
+            if (residual == 0.0 || Math.Abs(residual) <= ResidualTolerance * nominalShearRate)
+            {
+                flowBehaviourIndex = FlowBehaviourIndexOf(wallRate, nominalShearRate);
                 return s;
             }
             if (residual < 0.0)
@@ -180,19 +181,58 @@ public sealed class ExactLaminarFlowCurve : ILaminarFlowCurve
             {
                 high = s;
             }
-            double slope = (_c * Law.ShearRate(stress) - (_c - 1.0) * nominal) / stress;
-            double next = slope > 0.0 && !double.IsInfinity(slope) ? s - residual / slope : double.NaN;
-            if (!(next > low && next < high))
+            double slope = (_c * wallRate - (_c - 1.0) * nominal) / stress;
+            double step = residual / slope;
+            double next = slope > 0.0 && !double.IsInfinity(slope) ? s - step : double.NaN;
+            if (next > low && next < high)
+            {
+                // Quadratic convergence: the step after a step this small is below roundoff
+                if (Math.Abs(step) <= StepTolerance * s)
+                {
+                    flowBehaviourIndex = FlowBehaviourIndexOf(wallRate, nominalShearRate);
+                    return next;
+                }
+            }
+            else if (double.IsPositiveInfinity(high))
+            {
+                next = 2.0 * s;
+            }
+            else
             {
                 next = 0.5 * (low + high);
-            }
-            if (Math.Abs(next - s) <= 1e-15 * next || high - low <= 1e-15 * high)
-            {
-                return next;
+                if (high - low <= ResidualTolerance * high)
+                {
+                    flowBehaviourIndex = FlowBehaviourIndexOf(wallRate, nominalShearRate);
+                    return next;
+                }
             }
             s = next;
         }
+        flowBehaviourIndex = FlowBehaviourIndexOf(wallRate, nominalShearRate);
         return s;
+    }
+
+    /// <summary>n′ from the wall shear rate γ̇w and the nominal rate γ̇N.</summary>
+    private double FlowBehaviourIndexOf(double wallShearRate, double nominalShearRate)
+    {
+        double denominator = _c * wallShearRate / nominalShearRate - (_c - 1.0);
+        return denominator > 0.0 ? 1.0 / denominator : Numeric.UNDEF_DOUBLE;
+    }
+
+    /// <summary>γ̇N and γ̇w at a wall stress τw, through the law's fast path when it has one.</summary>
+    private double NominalAndWallShearRate(double wallShearStress, out double wallShearRate)
+    {
+        if (wallShearStress <= Law.YieldStress)
+        {
+            wallShearRate = 0.0;
+            return 0.0;
+        }
+        if (_law != null)
+        {
+            return _law.NominalAndWallShearRate(_order, wallShearStress, out wallShearRate);
+        }
+        wallShearRate = Law.ShearRate(wallShearStress);
+        return Law.NominalShearRate(_order, wallShearStress);
     }
 
     private double NominalOfStress(double wallShearStress)
@@ -247,9 +287,8 @@ public sealed class TabulatedLaminarFlowCurve : ILaminarFlowCurve
         {
             double logRate = logMin + i * _step;
             double rate = Math.Exp(logRate);
-            double excess = _exact.SolveExcess(rate);
+            double excess = _exact.SolveExcess(rate, out double nPrime);
             double stress = tauY + excess;
-            double nPrime = _exact.FlowBehaviourIndexAt(stress, rate);
             _logRate[i] = logRate;
             _logExcess[i] = Math.Log(excess);
             // d ln s / d ln γ̇N = (τw / s)·n′
