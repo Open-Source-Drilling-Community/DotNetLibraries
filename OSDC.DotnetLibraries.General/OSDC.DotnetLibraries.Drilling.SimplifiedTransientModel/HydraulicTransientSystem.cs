@@ -2601,7 +2601,7 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel
                 double annularRelativeVelocity = annularFlow / openAnnularArea_[index] - axialWall[index];
                 double hydraulicDiameter = System.Math.Max(EquivalentHydraulicDiameter(index), 1.0e-12);
                 double tangentialVelocity = 0.5 * cell.DrillStringOutsideDiameter * angularWall[index];
-                double annularAxialShear = 6.0 * annularRelativeVelocity / hydraulicDiameter;
+                double annularAxialShear = 12.0 * annularRelativeVelocity / hydraulicDiameter;
                 double annularTangentialShear = 2.0 * tangentialVelocity / hydraulicDiameter;
                 double annularShear = System.Math.Sqrt(
                     annularAxialShear * annularAxialShear +

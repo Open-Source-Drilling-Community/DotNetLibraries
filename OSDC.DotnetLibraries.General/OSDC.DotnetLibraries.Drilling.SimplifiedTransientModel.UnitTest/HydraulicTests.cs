@@ -43,7 +43,7 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel.UnitTest
             Assert.That(pipe.Regime, Is.EqualTo(HydraulicFlowRegime.Laminar));
             Assert.That(annulus.Regime, Is.EqualTo(HydraulicFlowRegime.Laminar));
             Assert.That(pipe.PressureGradient, Is.EqualTo(32.0 * 0.01 * 0.01 / (0.1 * 0.1)).Within(1.0e-12));
-            Assert.That(annulus.PressureGradient, Is.EqualTo(12.0 * 0.01 * 0.01 / (0.1 * 0.1)).Within(1.0e-12));
+            Assert.That(annulus.PressureGradient, Is.EqualTo(48.0 * 0.01 * 0.01 / (0.1 * 0.1)).Within(1.0e-12));
         }
 
         [Test]
@@ -60,13 +60,45 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel.UnitTest
 
             double pipeShearRate = (3.0 * flowIndex + 1.0) / (4.0 * flowIndex) * 8.0 * velocity / diameter;
             double expectedPipe = 4.0 * consistency * System.Math.Pow(pipeShearRate, flowIndex) / diameter;
-            double halfGap = 0.5 * diameter;
+            // The hydraulic diameter of an annulus is twice the distance between the walls.
+            double halfGap = 0.25 * diameter;
             double annularShearRate = velocity / halfGap * (2.0 * flowIndex + 1.0) / flowIndex;
             double expectedAnnulus = consistency * System.Math.Pow(annularShearRate, flowIndex) / halfGap;
             Assert.That(pipe.Regime, Is.EqualTo(HydraulicFlowRegime.Laminar));
             Assert.That(annulus.Regime, Is.EqualTo(HydraulicFlowRegime.Laminar));
             Assert.That(pipe.PressureGradient, Is.EqualTo(expectedPipe).Within(expectedPipe * 1.0e-12));
             Assert.That(annulus.PressureGradient, Is.EqualTo(expectedAnnulus).Within(expectedAnnulus * 1.0e-12));
+        }
+
+        [Test]
+        public void SteadyAndThesisLaminarAnnularLossMatchExactConcentricAnnulus()
+        {
+            const double flowRate = 0.002;
+            SimulationSpecification specification = CreateSpecification(includeSteadyHydraulics: true);
+            HydraulicGeometry geometry = HydraulicGeometryBuilder.Build(
+                specification, PreparedGridBuilder.Build(specification).Grid!).Geometry!;
+            HydraulicSteadySnapshot steady = HydraulicSteadyStateSolver.Solve(
+                specification, geometry, new HydraulicSteadyInputs(flowRate, 101325.0)).Snapshot!;
+
+            // Same hole, pipe and Newtonian viscosity as in CreateSpecification.
+            const double outerRadius = 0.5 * 0.216;
+            const double innerRadius = 0.5 * 0.127;
+            const double viscosity = 0.05;
+            double velocity = flowRate / (System.Math.PI *
+                (outerRadius * outerRadius - innerRadius * innerRadius));
+            double exact = 8.0 * viscosity * velocity /
+                (outerRadius * outerRadius + innerRadius * innerRadius -
+                 (outerRadius * outerRadius - innerRadius * innerRadius) /
+                 System.Math.Log(outerRadius / innerRadius));
+            HydraulicLossResult thesis = ThesisAnnularPressureLoss.Evaluate(
+                1000.0, viscosity, 1.0, 0.01, 2.0 * outerRadius, 2.0 * innerRadius,
+                velocity, 0.0, 0.0, 0.0);
+
+            // The thin-slot approximation is within one percent at this diameter ratio.
+            Assert.That(steady.AnnularFlowRegime, Has.All.EqualTo(HydraulicFlowRegime.Laminar));
+            Assert.That(steady.AnnularFrictionGradient.Select(System.Math.Abs),
+                Has.All.EqualTo(exact).Within(1.0).Percent);
+            Assert.That(thesis.PressureGradient, Is.EqualTo(exact).Within(1.0).Percent);
         }
 
         [Test]
@@ -1105,7 +1137,9 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel.UnitTest
         [Test]
         public void ForwardCirculationFloatDiagnosticExcludesTheBitNozzlePressureDrop()
         {
-            const double flowRate = 0.0001;
+            // Low enough for the annular friction to stay below the 100 Pa closing tolerance of
+            // the float valve while the bit flow builds up in the first step.
+            const double flowRate = 0.00005;
             SimulationSpecification specification = CreateSpecification(includeFloatValve: true);
             PreparedGrid grid = PreparedGridBuilder.Build(specification).Grid!;
             HydraulicGeometry geometry = HydraulicGeometryBuilder.Build(specification, grid).Geometry!;
@@ -1462,6 +1496,36 @@ namespace OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel.UnitTest
                 Is.LessThan(restedAnnularGel));
             Assert.That(sheared.Snapshot.InternalGelStrength!.Average(),
                 Is.GreaterThan(sheared.Snapshot.AnnularGelStrength!.Average()));
+        }
+
+        [Test]
+        public void FullWellGelUsesThinSlotShearRateInTheAnnulus()
+        {
+            // The annular wall shear rate is 12v/D = 11 1/s; half of it would be below the threshold.
+            const double flowRate = 0.002;
+            FullWellGelOptions gel = new(
+                RestShearRateThreshold: 8.0,
+                FirstGelTime: 100.0,
+                FirstGelStrength: 4.0,
+                SecondGelTime: 1000.0,
+                SecondGelStrength: 10.0,
+                MaximumGelStrength: 12.0,
+                FastBreakdownFraction: 0.7,
+                FastBreakdownTime: 0.1,
+                SlowBreakdownTime: 1.0);
+            SimulationSpecification specification = CreateSpecification(fullWellGel: gel);
+            HydraulicGeometry geometry = HydraulicGeometryBuilder.Build(
+                specification, PreparedGridBuilder.Build(specification).Grid!).Geometry!;
+            HydraulicSteadySnapshot steady = HydraulicSteadyStateSolver.Solve(
+                specification, geometry, new HydraulicSteadyInputs(flowRate, 101325.0)).Snapshot!;
+            HydraulicTransientSystem system = new(specification, geometry, steady);
+
+            // Long enough for the flow to build up and break the weak gel formed at the start.
+            HydraulicTransientStepResult result = system.Advance(
+                60.0, new HydraulicTransientInputs(flowRate, 101325.0));
+
+            Assert.That(result.IsSuccess, Is.True, JoinIssues(result.Validation));
+            Assert.That(result.Snapshot.AnnularGelStrength, Has.All.LessThan(1.0e-3));
         }
 
         [Test]
