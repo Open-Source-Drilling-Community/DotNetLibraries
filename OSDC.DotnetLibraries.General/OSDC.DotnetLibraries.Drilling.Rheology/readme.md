@@ -24,6 +24,14 @@ In NORCE Models' `FrictionModelCostBenchmarks`, a Robertson–Stiff laminar solv
 
 **1.3.0** adds corrections of rheometer readings, `CouetteRheometer` and `RheometerCorrection`. Nothing else changes.
 
+**1.4.0** follows the method of Reed and Pilehvari (1993) for transitional and turbulent flow (`ConduitFrictionMethod.ReedPilehvari`, the default). Laminar flow is unchanged.
+- An annulus is treated as a pipe of the effective diameter Deff = Dh·2n′/(2n′ + 1). Its Reynolds number is 8ρv²/τw, 2/3 of the one on the hydraulic diameter used up to 1.3.0, and the relative roughness is ε/Deff instead of ε/Dh. Turbulent friction in an annulus rises by about 8 % for water and 10 to 15 % for typical muds; with rough walls the roughness adds more than before. In a pipe, fully turbulent friction is unchanged.
+- The transition follows the Churchill blend of Reed and Pilehvari instead of the Guillot limits. It starts at f·Re = 16.1 (Re = 2100 for a Newtonian fluid in a pipe), and the regime limits and the friction in the transition change.
+- `ConduitFlow` reports the Reynolds number of the method and a new `TurbulenceWeight`.
+- A new option, `TurbulentFlowIndexRule.WallStress`, takes n′ at the actual turbulent wall shear stress. The default is still n′ of the laminar flow at the same velocity (`LaminarWallStress`).
+
+`Evaluate(…, roughness, ConduitFrictionMethod.HydraulicDiameter)` gives the results of 1.3.0.
+
 ## Contents
 
 ### Rheological laws (`IRheologicalLaw`)
@@ -60,13 +68,42 @@ When both τw and n′ are needed, call `Evaluate(γ̇N)`, which returns a `Lami
 
 ### Friction (`ConduitFriction`)
 
-`ConduitFriction.Evaluate(flowCurve, conduit, density, meanVelocity, roughness)` returns a `ConduitFlow`: pressure gradient, wall shear stress τw = (Dh/4)·dp/ds, regime, Reynolds number, n′ and the laminar gradient. Odd in velocity.
+`ConduitFriction.Evaluate(flowCurve, conduit, density, meanVelocity, roughness)` returns a `ConduitFlow`: pressure gradient, wall shear stress τw = (Dh/4)·dp/ds, regime, Reynolds number, n′, the laminar gradient and the turbulence weight. Odd in velocity. Two more arguments select the method, `ConduitFrictionMethod`, and where turbulent flow takes n′, `TurbulentFlowIndexRule` (below).
 
-- Reynolds number: Metzner–Reed, Re = 8ρv²/τw (pipe) or 12ρv²/τw (slot), with τw the laminar wall stress, so that laminar flow gives λ = 64/Re or 96/Re.
-- Regime limits: Guillot (1990), ReL = 3250 − 1150n′ and ReT = 4150 − 1150n′.
-- Turbulent: Dodge–Metzner with Reed–Pilehvari roughness, 1/√f = −4·log10(0.27·ε/Dh + 10^(0.1/n′^1.2)·(Re·f^(1 − n′/2))^(−1/n′^0.75)), solved in x = 1/√f by a bracketed Newton iteration. n′ is raised to 0.2, the lower end of the Dodge–Metzner chart. For n′ ≥ 2, beyond the correlation, the laminar gradient is kept.
-- Transition: L + w·max(0, T − L), with L the laminar gradient, T the turbulent gradient (λ at ReT inside the transition) and w = (Re − ReL)/(ReT − ReL). The result is never below the laminar gradient and continuous at both limits.
+Both methods take laminar flow from the flow curve, use the Reed–Pilehvari form of the Dodge–Metzner equation for turbulent flow, 1/√f = −4·log10(0.27·ε/D + 10^(0.1/n′^1.2)·(Re·f^(1 − n′/2))^(−1/n′^0.75)), and base f on the hydraulic diameter, dp/ds = 2f·ρv²/Dh. They differ in the annulus and in the transition:
+
+| | `ReedPilehvari` (default) | `HydraulicDiameter` (up to 1.3.0) |
+|---|---|---|
+| Reynolds number | ρ·v·Deff/μw = 8ρv²/τw in pipes and annuli, with Deff = D·4n′/(3n′ + 1) (pipe) or Dh·2n′/(2n′ + 1) (slot) and μw = τw/(8v/Deff); laminar f = 16/Re in both | Metzner–Reed on the hydraulic diameter: 8ρv²/τw (pipe), 12ρv²/τw (slot); laminar λ = 64/Re or 96/Re |
+| Relative roughness D | Deff | Dh |
+| Transition | Churchill blend: f1 = (fTr⁻⁸ + fT⁻⁸)^(−1/8), f = (fL¹² + f1¹²)^(1/12) with fL = 16/Re, fTr = C(n′)·Re², C(n′) = 9.4·10⁻⁹/(4.767 − 2.167n′)² | L + w·max(0, T − L), with T at ReT inside the transition, w = (Re − ReL)/(ReT − ReL) |
+| Regime limits | laminar while f·Re ≤ 16.1; turbulent once f is within 1 % of fT | Guillot (1990): ReL = 3250 − 1150n′, ReT = 4150 − 1150n′ |
+| `TurbulenceWeight` | 1 − (fL/f)¹², the turbulent share of the blend; at most 0.072 in laminar flow | w |
+
+τw in the Reynolds numbers is the laminar wall stress at the same velocity; the friction factor is never below the laminar one. For n′ ≥ 2, beyond the correlation, the laminar gradient is kept. `EffectiveDiameter`, `ReedPilehvariReynoldsNumber`, `ReedPilehvariTransitionCoefficient` and `ReedPilehvariDarcyFrictionFactor` give the parts of the Reed–Pilehvari method; `DarcyFrictionFactor` the turbulent factor alone.
+
+With the Reynolds number of an annulus at 2/3 of the one on the hydraulic diameter, the Reed–Pilehvari method agrees with the "equivalent diameter" that Jones and Leung (1981) found for turbulent Newtonian flow in smooth annuli. Guillot (*Well Cementing*, eq. 4-158) and Pilehvari and Serth (2009) use the same factor. Singhal, Shah and Jain (2005) found the hydraulic diameter closer to their CFD for Newtonian turbulent flow, so the choice is not settled; `HydraulicDiameter` keeps the earlier one.
+
+For the example mud of Reed and Pilehvari, τ = 14 + 0.281·γ̇^0.792 lbf/100 ft² at 12 ppg, the method puts the start of the transition in a 12-1/4 by 5 in annulus at 1970 gpm (the paper: 1910 gpm with its Exlog annulus correlation; `HydraulicDiameter`: 1563 gpm) and gives 0.096 psi/ft in 4.276 in drill pipe at 600 gpm (the paper: 0.099).
+
 - `YieldPressureGradient`: 4τy/Dh, the gradient needed to start a yield-stress fluid from rest. Sticking at zero velocity is left to the caller.
+
+Where turbulent flow takes n′, and the consistency K′ that goes with it, matters when n′ varies along the flow curve, as with a yield stress:
+
+| `TurbulentFlowIndexRule` | n′ and K′ taken at | Background |
+|---|---|---|
+| `LaminarWallStress` (default) | the wall shear stress of laminar flow at the same velocity | No iteration on n′. Pilehvari, Serth and Lagad (2001) recommend it because it matched most of their flow-loop data better. Also used by Karimi Vajargah et al. (2017). n′ is raised to 0.2. The only choice up to 1.3.0. |
+| `WallStress` | the actual wall shear stress of the turbulent flow, solved together with f | The Dodge–Metzner method as Reed and Pilehvari (1993) and Guillot in *Well Cementing* (Nelson and Guillot, 2nd ed. 2006, eq. 4-140 to 4-143) describe it. Used for Herschel–Bulkley fluids in annuli by Kelessidis et al. (2011). n′ is raised to 0.36, the lowest value Dodge and Metzner tested. |
+
+With a yield stress, `WallStress` gives a higher n′ and normally 10 to 20 % more turbulent friction, more just above the transition. The limit 0.36 is needed with it: with a lower one, some muds with a high yield stress have two solutions and the friction jumps by up to about 50 % at one velocity. The regime, the Reynolds number and n′ in `ConduitFlow` are those of the laminar flow at the same velocity with both rules. For the example mud of Reed and Pilehvari in drill pipe, `WallStress` gives 0.117 psi/ft, 18 % above the paper's 0.099 psi/ft, and `LaminarWallStress` 0.096 psi/ft.
+
+In an annulus with a mud of Kelessidis et al. (2011), the default is 9 % low to 5 % high against their measured friction from 3.5 to 5.5 L/s, and 30 % low at 2.9 L/s, where the method has the flow in transition (Re = 2900); `WallStress` is 3 to 19 % high from 3.5 L/s.
+
+Time per call, Herschel–Bulkley in an annulus at 0.5–4.5 m/s: 0.58 µs with the defaults, 0.96 µs with `WallStress` (`HydraulicDiameter`: 0.46 and 0.70 µs).
+
+`WallStress` also uses the flow curve at a higher nominal shear rate than 8v/D or 12v/Dh. For ordinary muds it stays below 5e5 1/s, inside the default range of `TabulatedLaminarFlowCurve`; for a fluid with a very small consistency it can go far beyond, where the table extends its end slope.
+
+References: Reed and Pilehvari, SPE 25456 (1993); Pilehvari, Serth and Lagad, SPE 71403 (2001); Dodge and Metzner, AIChE J. 5 (1959) 189; Churchill, Chem. Eng. 84 (Nov. 7, 1977) 91; Jones and Leung, J. Fluids Eng. 103 (1981) 615; Kelessidis, Dalamarinis and Maglione, J. Pet. Sci. Eng. 77 (2011) 305; Karimi Vajargah et al., AADE-17-NTCE-042 (2017); Singhal, Shah and Jain, SPE 94280 (2005).
 
 Differences from commonlib: the pipe Reynolds number uses the exact laminar wall stress rather than commonlib's approximate equivalent power-law Kp; the annulus is the same narrow slot.
 

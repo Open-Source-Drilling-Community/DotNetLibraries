@@ -212,6 +212,15 @@ public sealed class ExactLaminarFlowCurve : ILaminarFlowCurve
         return s;
     }
 
+    /// <summary>
+    /// n′ and γ̇N at a wall stress τw above the yield stress, without solving: the Rabinowitsch–Mooney relations give both directly.
+    /// </summary>
+    internal double FlowBehaviourIndexAtStress(double wallShearStress, out double nominalShearRate)
+    {
+        nominalShearRate = NominalAndWallShearRate(wallShearStress, out double wallShearRate);
+        return FlowBehaviourIndexOf(wallShearRate, nominalShearRate);
+    }
+
     /// <summary>n′ from the wall shear rate γ̇w and the nominal rate γ̇N.</summary>
     private double FlowBehaviourIndexOf(double wallShearRate, double nominalShearRate)
     {
