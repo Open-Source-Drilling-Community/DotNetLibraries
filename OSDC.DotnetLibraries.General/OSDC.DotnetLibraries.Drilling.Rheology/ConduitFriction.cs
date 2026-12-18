@@ -277,11 +277,12 @@ public static class ConduitFriction
     /// <para>
     /// m is n′ raised to <see cref="MinimumDodgeMetznerFlowBehaviourIndex"/>. Solved in x = 1/√f: G(x) = x + 4·log10(r + E(x)) with
     /// E(x) = 10^(0.1/m^1.2)·Re^(−1/m^0.75)·x^((2 − m)/m^0.75) is strictly increasing for 0 &lt; m &lt; 2 and 0 ≤ r &lt; 1, so the
-    /// root is unique. It is bracketed from the Hanks–Ricks estimate and found by Newton's method with the analytic derivative,
-    /// falling back to bisection whenever a step leaves the bracket.
+    /// root is unique. It is found by Newton's method with the analytic derivative, from the Hanks–Ricks estimate. The iterates
+    /// keep a bracket of the root; a step that leaves it is replaced by bisection, or by doubling while no iterate lies above the
+    /// root. A step to x ≤ 0 is taken in ln x instead. Up to 1.4.1 the bracket was found before the first step, which cost more than the Newton steps themselves.
     /// </para>
     /// Returns <see cref="Numeric.UNDEF_DOUBLE"/> when n′ is not in (0, 2), Re is not positive and finite, the relative
-    /// roughness is not in [0, 1/0.27), or the root is not found.
+    /// roughness is not in [0, 1/0.27), or the root is not found or gives a factor above the range of doubles.
     /// </summary>
     public static double DarcyFrictionFactor(double reynoldsNumber, double flowBehaviourIndex, double relativeRoughness = 0.0)
     {
@@ -296,73 +297,78 @@ public static class ConduitFriction
             return Numeric.UNDEF_DOUBLE;
         }
         m = Math.Max(m, MinimumDodgeMetznerFlowBehaviourIndex);
-        double ln10 = Math.Log(10.0);
-        double exponent = (2.0 - m) / Math.Pow(m, 0.75);
+        const double ln10 = 2.302585092994046;
+        const double c = 4.0 / ln10;
+        double inverse = Math.Sqrt(Math.Sqrt(m)) / m; // m^(−0.75)
+        double exponent = (2.0 - m) * inverse;
         // ln E(x) = lnE0 + exponent·ln x
-        double lnE0 = 0.1 / Math.Pow(m, 1.2) * ln10 - Math.Log(reynoldsNumber) / Math.Pow(m, 0.75);
-        double G(double x) => x + 4.0 * Math.Log10(r + Math.Exp(lnE0 + exponent * Math.Log(x)));
-        double dG(double x)
-        {
-            double e = Math.Exp(lnE0 + exponent * Math.Log(x));
-            return 1.0 + 4.0 / ln10 * (e * exponent / x) / (r + e);
-        }
+        double lnE0 = 0.1 / Math.Pow(m, 1.2) * ln10 - Math.Log(reynoldsNumber) * inverse;
 
         // Hanks and Ricks (1975) as initial value
-        double fGuess = 0.0682 * Math.Pow(m, -0.5) * Math.Pow(reynoldsNumber, -1.0 / (1.87 + 2.38 * m));
-        double x0 = fGuess > 0.0 && !double.IsInfinity(fGuess) ? 1.0 / Math.Sqrt(fGuess) : 10.0;
+        double fGuess = 0.0682 / Math.Sqrt(m) * Math.Pow(reynoldsNumber, -1.0 / (1.87 + 2.38 * m));
+        double x = fGuess > 0.0 && !double.IsInfinity(fGuess) ? 1.0 / Math.Sqrt(fGuess) : 10.0;
 
-        double xLow = x0;
-        double xHigh = x0;
-        int count = 0;
-        while (G(xLow) > 0.0 && count++ < 200)
-        {
-            xLow *= 0.5;
-        }
-        count = 0;
-        while (G(xHigh) < 0.0 && count++ < 200)
-        {
-            xHigh *= 2.0;
-        }
-        if (!(G(xLow) <= 0.0 && G(xHigh) >= 0.0))
-        {
-            return Numeric.UNDEF_DOUBLE;
-        }
-
+        double xLow = 0.0;
+        double xHigh = double.PositiveInfinity;
         double root = Numeric.UNDEF_DOUBLE;
-        double xCurrent = Math.Min(Math.Max(x0, xLow), xHigh);
-        for (count = 0; count < 200; count++)
+        for (int count = 0; count < 200; count++)
         {
-            double g = G(xCurrent);
+            double g;
+            double slope;
+            if (r == 0.0)
+            {
+                // log10 E(x) directly: one logarithm per step
+                g = x + c * (lnE0 + exponent * Math.Log(x));
+                slope = 1.0 + c * exponent / x;
+            }
+            else
+            {
+                double e = Math.Exp(lnE0 + exponent * Math.Log(x));
+                g = x + c * Math.Log(r + e);
+                slope = 1.0 + c * (e * exponent / x) / (r + e);
+            }
             if (g == 0.0)
             {
-                root = xCurrent;
+                root = x;
                 break;
             }
             if (g < 0.0)
             {
-                xLow = xCurrent;
+                xLow = x;
             }
             else
             {
-                xHigh = xCurrent;
+                xHigh = x;
             }
-            double next = xCurrent - g / dG(xCurrent);
-            if (!(next > xLow && next < xHigh))
+            double next = x - g / slope;
+            if (!(next > 0.0) && xLow == 0.0)
             {
-                next = 0.5 * (xLow + xHigh);
+                // The root lies far below x: the Newton step in ln x stays positive
+                next = x * Math.Exp(-g / (x * slope));
             }
-            if (Math.Abs(next - xCurrent) <= 1e-12 * next || xHigh - xLow <= 1e-12 * xHigh)
+            if (next > xLow && next < xHigh)
             {
-                root = next;
-                break;
+                // Newton converges quadratically here: after a step below 10⁻⁷·x the error of the new iterate is of the
+                // order of 10⁻¹⁴·x, so the step that would confirm it is not taken
+                if (Math.Abs(next - x) <= 1e-7 * next)
+                {
+                    root = next;
+                    break;
+                }
             }
-            xCurrent = next;
+            else
+            {
+                next = double.IsPositiveInfinity(xHigh) ? 2.0 * x : 0.5 * (xLow + xHigh);
+                if (xHigh - xLow <= 1e-12 * xLow)
+                {
+                    root = next;
+                    break;
+                }
+            }
+            x = next;
         }
-        if (!(root > 0.0))
-        {
-            return Numeric.UNDEF_DOUBLE;
-        }
-        return 4.0 / (root * root);
+        double lambda = 4.0 / (root * root);
+        return root > 0.0 && !double.IsInfinity(lambda) ? lambda : Numeric.UNDEF_DOUBLE;
     }
 
     /// <summary>

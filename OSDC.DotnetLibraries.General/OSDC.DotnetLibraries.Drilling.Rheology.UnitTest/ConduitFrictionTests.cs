@@ -42,6 +42,30 @@ public class ConduitFrictionTests
     }
 
     [Test]
+    public void DodgeMetznerSolvesTheEquationOverTheWholeRange()
+    {
+        // Since 1.4.2 Newton's method starts from the Hanks–Ricks estimate without a bracket found first. It must converge
+        // everywhere, also far outside the drilling range, where 1.4.1 sometimes did not find the root
+        const double ln10 = 2.302585092994046;
+        foreach (double m in new[] { 0.1, 0.3, 0.65, 1.0, 1.5, 1.95 })
+        {
+            foreach (double relative in new[] { 0.0, 1e-4, 1e-2, 1.0, 3.6 })
+            {
+                for (double re = 0.25; re < 1e9; re *= 3.0)
+                {
+                    double lambda = ConduitFriction.DarcyFrictionFactor(re, m, relative);
+                    Assert.That(lambda > 0 && double.IsFinite(lambda), $"m = {m}, ε/D = {relative}, Re = {re}: {lambda}");
+                    // 1/√f with f = λ/4; E(x) in logarithms, since x can be far from 1 here
+                    double x = 2.0 / Math.Sqrt(lambda);
+                    double e = Math.Exp(0.1 / Math.Pow(m, 1.2) * ln10 - Math.Log(re) / Math.Pow(m, 0.75) + (2.0 - m) / Math.Pow(m, 0.75) * Math.Log(x));
+                    double residual = x + 4.0 * Math.Log10(0.27 * relative + e);
+                    Assert.That(residual, Is.EqualTo(0.0).Within(1e-9 * Math.Max(1.0, x)), $"m = {m}, ε/D = {relative}, Re = {re}");
+                }
+            }
+        }
+    }
+
+    [Test]
     public void DodgeMetznerDoesNotDecreaseWithFlowIndex()
     {
         foreach (double re in new[] { 4000.0, 1e4, 3e4, 1e5, 1e6, 1e7 })
