@@ -131,10 +131,13 @@ public enum TurbulentFlowIndexRule
 public static class ConduitFriction
 {
     /// <summary>
-    /// Lower end of the Dodge–Metzner chart. Smaller n′ (plug-dominated flow) is raised to it: below n′ ≈ 0.02 the friction
-    /// factor decreases with increasing n′, which made the turbulent gradient fall with increasing flow rate.
+    /// Smallest n′ in the transitional and turbulent friction factors, the floor used with the Reed–Pilehvari method. Smaller n′
+    /// (plug-dominated flow) is raised to it, also in the effective diameter of the relative roughness, which keeps ε/Deff bounded.
+    /// Dodge and Metzner measured n′ from 0.36 to 1 and extrapolated their chart to 0.2. Below n′ ≈ 0.02 their equation gives a
+    /// friction factor that decreases with increasing n′, so the turbulent gradient would fall with increasing flow rate.
+    /// Up to 1.4.0 the floor was 0.2.
     /// </summary>
-    public const double MinimumDodgeMetznerFlowBehaviourIndex = 0.2;
+    public const double MinimumDodgeMetznerFlowBehaviourIndex = 0.1;
 
     /// <summary>
     /// Smallest n′ used with <see cref="TurbulentFlowIndexRule.WallStress"/>: the lowest of the fluids Dodge and Metzner tested
@@ -211,9 +214,19 @@ public static class ConduitFriction
     }
 
     /// <summary>
-    /// fTr/fL up to which the Churchill blend is the laminar factor to machine precision: f1 ≤ fTr, and (f1/fL)¹² ≤ 10⁻²⁴.
+    /// fTr/fL up to which the friction factor is the laminar fL, so the turbulent factor fT is not needed. Below it the result of
+    /// the Churchill blend is exactly fL, so the shortcut only saves time and changes no result:
+    /// <list type="bullet">
+    /// <item>f1 = (fTr⁻⁸ + fT⁻⁸)^(−1/8) ≤ fTr, whatever fT is.</item>
+    /// <item>f = fL·(1 + (f1/fL)¹²)^(1/12), and with f1/fL ≤ 0.046 the term (f1/fL)¹² ≤ 9·10⁻¹⁷ is below half the spacing of doubles
+    /// at 1 (2⁻⁵³ ≈ 1.1·10⁻¹⁶). 1 + (f1/fL)¹² therefore rounds to exactly 1, and f to exactly fL. The bound would be 2^(−53/12) ≈ 0.0468;
+    /// 0.046 leaves room for the rounding of the powers.</item>
+    /// </list>
+    /// fT needs an iterative Dodge–Metzner solve, about ten times the cost of the rest of a call with a tabulated flow curve.
+    /// Since fTr/fL = C(n′)·Re³/16, this limit moves the first solve from Re ≈ 590 to Re ≈ 980 for n′ = 0.6 (0.01 up to 1.4.0).
+    /// Above it fT matters to the result, although only slightly until near the end of laminar flow.
     /// </summary>
-    private const double LaminarShortcut = 0.01;
+    private const double LaminarShortcut = 0.046;
 
     /// <summary>
     /// The blend of Churchill (1977) as Reed and Pilehvari (1993) use it, eq. A-55 and A-56, of the laminar, transitional and

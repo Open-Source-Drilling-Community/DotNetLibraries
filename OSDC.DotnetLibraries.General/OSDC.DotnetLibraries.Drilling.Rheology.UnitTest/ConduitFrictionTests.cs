@@ -57,6 +57,21 @@ public class ConduitFrictionTests
     }
 
     [Test]
+    public void FlowIndexIsRaisedToOneTenthInTheTurbulentAndTransitionalFactors()
+    {
+        Assert.That(ConduitFriction.MinimumDodgeMetznerFlowBehaviourIndex, Is.EqualTo(0.1));
+        foreach (double re in new[] { 4000.0, 1e4, 1e5 })
+        {
+            // Below the floor the factor is the one at the floor; between 0.1 and 0.2 it is not raised (up to 1.4.0 it was)
+            Assert.That(ConduitFriction.DarcyFrictionFactor(re, 0.05), Is.EqualTo(ConduitFriction.DarcyFrictionFactor(re, 0.1)));
+            Assert.That(ConduitFriction.DarcyFrictionFactor(re, 0.15), Is.LessThan(ConduitFriction.DarcyFrictionFactor(re, 0.2)));
+            Assert.That(ConduitFriction.DarcyFrictionFactor(re, 0.15), Is.GreaterThan(ConduitFriction.DarcyFrictionFactor(re, 0.1)));
+            Assert.That(ConduitFriction.ReedPilehvariDarcyFrictionFactor(re, 0.05), Is.EqualTo(ConduitFriction.ReedPilehvariDarcyFrictionFactor(re, 0.1)));
+            Assert.That(ConduitFriction.ReedPilehvariDarcyFrictionFactor(re, 0.15), Is.LessThan(ConduitFriction.ReedPilehvariDarcyFrictionFactor(re, 0.2)));
+        }
+    }
+
+    [Test]
     public void DodgeMetznerInvalidInputIsUndefined()
     {
         Assert.That(Numeric.IsUndefined(ConduitFriction.DarcyFrictionFactor(1e5, 0.0)));

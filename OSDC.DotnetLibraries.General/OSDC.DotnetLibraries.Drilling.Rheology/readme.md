@@ -32,6 +32,10 @@ In NORCE Models' `FrictionModelCostBenchmarks`, a Robertson–Stiff laminar solv
 
 `Evaluate(…, roughness, ConduitFrictionMethod.HydraulicDiameter)` gives the results of 1.3.0.
 
+**1.4.1** lowers the smallest flow-behaviour index in the transitional and turbulent friction from 0.2 to 0.1 (`MinimumDodgeMetznerFlowBehaviourIndex`), the floor used with the Reed–Pilehvari method. Results change only where n′ of the flow is below 0.2, mainly muds with a high yield stress at low velocity, with both methods and in `DarcyFrictionFactor`. There the turbulent friction factor is lower, and with `ReedPilehvari` the transition starts at a higher Reynolds number.
+
+1.4.1 also makes `ReedPilehvari` faster in laminar flow, with bit-identical results. The Churchill blend needs the turbulent factor, an iterative Dodge–Metzner solve, as soon as the transitional factor fTr is not negligible against the laminar fL. Up to 1.4.0 that was from fTr/fL = 0.01, about Re = 590 for n′ = 0.6. Since fTr/fL ≤ 0.046 makes the turbulent share (f1/fL)¹² smaller than half the spacing of doubles at 1, the result there is exactly fL, so the solve now starts at 0.046, about Re = 980. With a tabulated flow curve a laminar call in that range costs about 65 ns instead of 520 ns. 6.9 million results, including regime, Reynolds number and turbulence weight, are the same bit for bit as before.
+
 ## Contents
 
 ### Rheological laws (`IRheologicalLaw`)
@@ -92,7 +96,7 @@ Where turbulent flow takes n′, and the consistency K′ that goes with it, mat
 
 | `TurbulentFlowIndexRule` | n′ and K′ taken at | Background |
 |---|---|---|
-| `LaminarWallStress` (default) | the wall shear stress of laminar flow at the same velocity | No iteration on n′. Pilehvari, Serth and Lagad (2001) recommend it because it matched most of their flow-loop data better. Also used by Karimi Vajargah et al. (2017). n′ is raised to 0.2. The only choice up to 1.3.0. |
+| `LaminarWallStress` (default) | the wall shear stress of laminar flow at the same velocity | No iteration on n′. Pilehvari, Serth and Lagad (2001) recommend it because it matched most of their flow-loop data better. Also used by Karimi Vajargah et al. (2017). n′ is raised to 0.1 (0.2 up to 1.4.0). The only choice up to 1.3.0. |
 | `WallStress` | the actual wall shear stress of the turbulent flow, solved together with f | The Dodge–Metzner method as Reed and Pilehvari (1993) and Guillot in *Well Cementing* (Nelson and Guillot, 2nd ed. 2006, eq. 4-140 to 4-143) describe it. Used for Herschel–Bulkley fluids in annuli by Kelessidis et al. (2011). n′ is raised to 0.36, the lowest value Dodge and Metzner tested. |
 
 With a yield stress, `WallStress` gives a higher n′ and normally 10 to 20 % more turbulent friction, more just above the transition. The limit 0.36 is needed with it: with a lower one, some muds with a high yield stress have two solutions and the friction jumps by up to about 50 % at one velocity. The regime, the Reynolds number and n′ in `ConduitFlow` are those of the laminar flow at the same velocity with both rules. For the example mud of Reed and Pilehvari in drill pipe, `WallStress` gives 0.117 psi/ft, 18 % above the paper's 0.099 psi/ft, and `LaminarWallStress` 0.096 psi/ft.
