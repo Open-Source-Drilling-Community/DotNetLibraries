@@ -38,6 +38,8 @@ In NORCE Models' `FrictionModelCostBenchmarks`, a Robertson–Stiff laminar solv
 
 **1.4.2** makes the turbulent friction factor faster, in `DarcyFrictionFactor` and therefore in both methods. The Dodge–Metzner equation is now solved by Newton's method directly from the Hanks–Ricks estimate, keeping a bracket from the iterates, instead of first bracketing the root from that estimate, which cost more than the Newton steps themselves. With smooth walls a step needs one logarithm instead of three exponentials and logarithms. For Reynolds numbers from 2000 to 600 000, n′ from 0.2 to 1 and relative roughness up to 10⁻³, `DarcyFrictionFactor` costs about 125 ns with smooth walls and 175 ns on average over smooth and rough walls, instead of 400 ns, and `ReedPilehvariDarcyFrictionFactor` 255 ns instead of 460 ns. The results agree with 1.4.1 to within 3·10⁻¹² relative over 93 000 values with n′ from 0.001 to 2, Re from 0.1 to 10⁹ and relative roughness up to 3.6. The only other changes are 32 factors that 1.4.1 left undefined (`Numeric.UNDEF_DOUBLE`) because it did not find the root, all with n′ above 1.9 and Re below 400. 1.4.2 finds them, taking a step in ln x when Newton's step would make x negative. Of the `ReedPilehvariDarcyFrictionFactor` values only one changes, from undefined to the laminar 64/Re.
 
+**1.5.0** adds a third, reduced method, `ConduitFrictionMethod.ApparentPowerLaw`: the friction of `HerschelBulkleyWallLoss` in OSDC.DotNetLibraries.Drilling.SimplifiedTransientModel, which is written for speed (see *The reduced method* below). For Herschel–Bulkley, power-law, Bingham and Newtonian laws it gives the results of that package within 2·10⁻¹⁵, and a turbulent call costs about 145 ns instead of 400 ns with `ReedPilehvari`. Nothing else changes.
+
 ## Contents
 
 ### Rheological laws (`IRheologicalLaw`)
@@ -74,9 +76,9 @@ When both τw and n′ are needed, call `Evaluate(γ̇N)`, which returns a `Lami
 
 ### Friction (`ConduitFriction`)
 
-`ConduitFriction.Evaluate(flowCurve, conduit, density, meanVelocity, roughness)` returns a `ConduitFlow`: pressure gradient, wall shear stress τw = (Dh/4)·dp/ds, regime, Reynolds number, n′, the laminar gradient and the turbulence weight. Odd in velocity. Two more arguments select the method, `ConduitFrictionMethod`, and where turbulent flow takes n′, `TurbulentFlowIndexRule` (below).
+`ConduitFriction.Evaluate(flowCurve, conduit, density, meanVelocity, roughness)` returns a `ConduitFlow`: pressure gradient, wall shear stress τw = (Dh/4)·dp/ds, regime, Reynolds number, n′, the laminar gradient and the turbulence weight. Odd in velocity. Two more arguments select the method, `ConduitFrictionMethod`, and where turbulent flow takes n′, `TurbulentFlowIndexRule` (below). A third, reduced method, `ApparentPowerLaw`, is described after them.
 
-Both methods take laminar flow from the flow curve, use the Reed–Pilehvari form of the Dodge–Metzner equation for turbulent flow, 1/√f = −4·log10(0.27·ε/D + 10^(0.1/n′^1.2)·(Re·f^(1 − n′/2))^(−1/n′^0.75)), and base f on the hydraulic diameter, dp/ds = 2f·ρv²/Dh. They differ in the annulus and in the transition:
+`ReedPilehvari` and `HydraulicDiameter` take laminar flow from the flow curve, use the Reed–Pilehvari form of the Dodge–Metzner equation for turbulent flow, 1/√f = −4·log10(0.27·ε/D + 10^(0.1/n′^1.2)·(Re·f^(1 − n′/2))^(−1/n′^0.75)), and base f on the hydraulic diameter, dp/ds = 2f·ρv²/Dh. They differ in the annulus and in the transition:
 
 | | `ReedPilehvari` (default) | `HydraulicDiameter` (up to 1.3.0) |
 |---|---|---|
@@ -91,6 +93,16 @@ Both methods take laminar flow from the flow curve, use the Reed–Pilehvari for
 With the Reynolds number of an annulus at 2/3 of the one on the hydraulic diameter, the Reed–Pilehvari method agrees with the "equivalent diameter" that Jones and Leung (1981) found for turbulent Newtonian flow in smooth annuli. Guillot (*Well Cementing*, eq. 4-158) and Pilehvari and Serth (2009) use the same factor. Singhal, Shah and Jain (2005) found the hydraulic diameter closer to their CFD for Newtonian turbulent flow, so the choice is not settled; `HydraulicDiameter` keeps the earlier one.
 
 For the example mud of Reed and Pilehvari, τ = 14 + 0.281·γ̇^0.792 lbf/100 ft² at 12 ppg, the method puts the start of the transition in a 12-1/4 by 5 in annulus at 1970 gpm (the paper: 1910 gpm with its Exlog annulus correlation; `HydraulicDiameter`: 1563 gpm) and gives 0.096 psi/ft in 4.276 in drill pipe at 600 gpm (the paper: 0.099).
+
+#### The reduced method
+
+`ApparentPowerLaw` is the friction of `HerschelBulkleyWallLoss` in OSDC.DotNetLibraries.Drilling.SimplifiedTransientModel. It uses the law, not its flow curve, and needs no iteration:
+- The law is replaced by a power law Ka·γ̇ⁿ through its stress at the wall shear rate of that power law, γ̇w = γ̇N·(3n + 1)/(4n) in a pipe and γ̇N·(2n + 1)/(3n) in a slot. n is the flow-behaviour index of a Herschel–Bulkley law (1 for Bingham and Newtonian), so Ka = K + τy/γ̇wⁿ. Other laws, which that package does not cover, take n as the local slope d ln τ/d ln γ̇ of the law at γ̇N, at least 0.1.
+- Metzner–Reed Re on the hydraulic diameter (8ρv²/τw in a pipe, 12ρv²/τw in an annulus), laminar Darcy factors 64/Re and 96/Re, and the Guillot limits with n.
+- Turbulent: Dodge–Metzner for smooth walls with the constant 0.395, three Newton steps from 1/√f = 10. The roughness is not used, and `TurbulentFlowIndexRule` has no effect.
+- Transition: the Darcy factor linear in Re from 64/ReL (96/ReL) to the turbulent factor at ReT.
+
+With a yield stress its laminar friction is lower than that of the flow curve, by about 10 % for typical muds, since the stress is taken at the wall shear rate of the power law. Unlike the other methods it can give a friction below the laminar one at the same velocity: in an annulus with n ≤ 0.5 the friction can fall as the flow rate rises between the regime limits, by up to about 20 % below the laminar friction with n = 0.3.
 
 - `YieldPressureGradient`: 4τy/Dh, the gradient needed to start a yield-stress fluid from rest. Sticking at zero velocity is left to the caller.
 

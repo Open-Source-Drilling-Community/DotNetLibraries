@@ -19,6 +19,8 @@
 
   <ItemGroup>
     <ProjectReference Include="..\OSDC.DotnetLibraries.Drilling.Rheology\OSDC.DotnetLibraries.Drilling.Rheology.csproj" />
+    <!-- Only to compare ConduitFrictionMethod.ApparentPowerLaw with the method it reproduces; the package does not depend on it -->
+    <ProjectReference Include="..\OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel\OSDC.DotnetLibraries.Drilling.SimplifiedTransientModel.csproj" />
   </ItemGroup>
 
 </Project>

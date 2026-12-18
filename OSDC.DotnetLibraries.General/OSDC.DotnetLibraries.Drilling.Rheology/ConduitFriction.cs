@@ -6,7 +6,8 @@ namespace OSDC.DotnetLibraries.Drilling.Rheology;
 public enum FlowRegime
 {
     /// <summary>
-    /// <see cref="ConduitFrictionMethod.ReedPilehvari"/>: f·Re ≤ 16.1. <see cref="ConduitFrictionMethod.HydraulicDiameter"/>: Re ≤ ReL.
+    /// <see cref="ConduitFrictionMethod.ReedPilehvari"/>: f·Re ≤ 16.1. <see cref="ConduitFrictionMethod.HydraulicDiameter"/> and
+    /// <see cref="ConduitFrictionMethod.ApparentPowerLaw"/>: Re ≤ ReL.
     /// </summary>
     Laminar,
 
@@ -15,7 +16,7 @@ public enum FlowRegime
 
     /// <summary>
     /// <see cref="ConduitFrictionMethod.ReedPilehvari"/>: the friction factor is within 1 % of the turbulent one.
-    /// <see cref="ConduitFrictionMethod.HydraulicDiameter"/>: Re ≥ ReT.
+    /// <see cref="ConduitFrictionMethod.HydraulicDiameter"/> and <see cref="ConduitFrictionMethod.ApparentPowerLaw"/>: Re ≥ ReT.
     /// </summary>
     Turbulent,
 }
@@ -30,10 +31,17 @@ public enum FlowRegime
 /// <param name="ReynoldsNumber">
 /// Generalized Reynolds number [-] of the method from the laminar wall shear stress, 0 at rest: 8ρv²/τw in pipes and annuli with
 /// <see cref="ConduitFrictionMethod.ReedPilehvari"/>; 8ρv²/τw in a pipe and 12ρv²/τw in an annulus with
-/// <see cref="ConduitFrictionMethod.HydraulicDiameter"/>.
+/// <see cref="ConduitFrictionMethod.HydraulicDiameter"/>, and with <see cref="ConduitFrictionMethod.ApparentPowerLaw"/> from the stress of
+/// its apparent power law.
 /// </param>
-/// <param name="FlowBehaviourIndex">Local flow-behaviour index n′ [-] of the laminar flow curve.</param>
-/// <param name="LaminarPressureGradient">Laminar pressure gradient at the same velocity [Pa/m].</param>
+/// <param name="FlowBehaviourIndex">
+/// Local flow-behaviour index n′ [-] of the laminar flow curve; the exponent n of the apparent power law with
+/// <see cref="ConduitFrictionMethod.ApparentPowerLaw"/>.
+/// </param>
+/// <param name="LaminarPressureGradient">
+/// Laminar pressure gradient at the same velocity [Pa/m]; that of the apparent power law with
+/// <see cref="ConduitFrictionMethod.ApparentPowerLaw"/>.
+/// </param>
 public readonly record struct ConduitFlow(
     double PressureGradient,
     double WallShearStress,
@@ -48,14 +56,16 @@ public readonly record struct ConduitFlow(
     /// share f1¹²/f¹² = 1 − (fL/f)¹² of the non-laminar factor f1 in the Churchill blend f¹² = fL¹² + f1¹², which rises continuously
     /// with the flow rate, is at most 1 − (16/16.1)¹² ≈ 0.072 in laminar flow and close to 1 in turbulent flow. (The ratio
     /// (f − fL)/(fT − fL) is not used: it is ill-conditioned where fT is close to fL, as for plug-like flow with a small n′.)
-    /// <see cref="ConduitFrictionMethod.HydraulicDiameter"/>: (Re − ReL)/(ReT − ReL), limited to [0, 1].
+    /// <see cref="ConduitFrictionMethod.HydraulicDiameter"/> and <see cref="ConduitFrictionMethod.ApparentPowerLaw"/>: (Re − ReL)/(ReT − ReL),
+    /// limited to [0, 1].
     /// </summary>
     public double TurbulenceWeight { get; init; }
 }
 
 /// <summary>
 /// How the friction of a conduit relates the annulus to a pipe, and how the laminar and turbulent friction are joined. Laminar
-/// flow is the same with both: the exact or tabulated flow curve of the law.
+/// flow is the same with <see cref="ReedPilehvari"/> and <see cref="HydraulicDiameter"/>: the exact or tabulated flow curve of the
+/// law. <see cref="ApparentPowerLaw"/> is a faster, reduced method that uses the law without its flow curve.
 /// </summary>
 public enum ConduitFrictionMethod
 {
@@ -87,6 +97,32 @@ public enum ConduitFrictionMethod
     /// <see cref="ReedPilehvari"/>, and the effect of roughness smaller.
     /// </summary>
     HydraulicDiameter,
+
+    /// <summary>
+    /// The reduced method of <c>HerschelBulkleyWallLoss</c> in the package OSDC.DotNetLibraries.Drilling.SimplifiedTransientModel,
+    /// written for speed. It uses the law, not its flow curve, and needs no iteration:
+    /// <list type="bullet">
+    /// <item>The law is replaced by a power law Ka·γ̇ⁿ through its stress at the wall shear rate of that power law,
+    /// γ̇w = γ̇N·(3n + 1)/(4n) in a pipe and γ̇N·(2n + 1)/(3n) in a slot, with γ̇N the nominal wall shear rate. n is the
+    /// flow-behaviour index of a Herschel–Bulkley law (1 for the Bingham and Newtonian laws), so that Ka = K + τy/γ̇wⁿ. For other
+    /// laws, which the reduced method does not cover, n is the local slope d ln τ/d ln γ̇ of the law at γ̇N, at least
+    /// <see cref="ConduitFriction.MinimumDodgeMetznerFlowBehaviourIndex"/>. The laminar wall shear stress is τ(γ̇w), which for a
+    /// fluid with a yield stress is lower than that of the flow curve.</item>
+    /// <item>The Metzner–Reed Reynolds number on the hydraulic diameter, Re = 8ρv²/τw in a pipe and 12ρv²/τw in an annulus, with
+    /// the laminar Darcy factors 64/Re and 96/Re.</item>
+    /// <item>Turbulent: the Dodge–Metzner equation for smooth walls with the constant 0.395 instead of 0.40,
+    /// 1/√f = (4/n^0.75)·log10(Re·f^(1 − n/2)) − 0.395/n^1.2 for the Fanning factor f, with n at least
+    /// <see cref="ConduitFriction.MinimumDodgeMetznerFlowBehaviourIndex"/>, from 1/√f = 10 with three Newton steps. The wall
+    /// roughness is not used.</item>
+    /// <item>The regime limits of Guillot (1990) with n; between them the Darcy factor is linear in Re, from the laminar factor at
+    /// ReL to the turbulent one at ReT.</item>
+    /// </list>
+    /// It costs about a third of <see cref="ReedPilehvari"/> in turbulent flow. Unlike the other methods it does not keep the
+    /// friction at or above the laminar friction at the same velocity: in an annulus the turbulent factor of a pipe is joined to
+    /// 96/Re, so with n ≤ 0.5 the friction can fall as the flow rate rises between the regime limits, and with n = 0.3 be up to
+    /// about 20 % below the laminar friction.
+    /// </summary>
+    ApparentPowerLaw,
 }
 
 /// <summary>
@@ -118,13 +154,15 @@ public enum TurbulentFlowIndexRule
 /// <summary>
 /// Laminar, transitional and turbulent friction of generalized Newtonian fluids in pipes and narrow slots.
 /// <list type="bullet">
-/// <item>Laminar: the exact or tabulated flow curve of the law (Rabinowitsch–Mooney).</item>
+/// <item>Laminar: the exact or tabulated flow curve of the law (Rabinowitsch–Mooney), except with the reduced
+/// <see cref="ConduitFrictionMethod.ApparentPowerLaw"/>.</item>
 /// <item>Transitional and turbulent: Dodge–Metzner (1959) in the form of Reed and Pilehvari (1993), which includes the wall
 /// roughness. <see cref="ConduitFrictionMethod"/> selects the Reynolds number of the annulus, the diameter of the relative
 /// roughness and the transition; <see cref="TurbulentFlowIndexRule"/> selects where n′ is taken, and with it the smallest n′
 /// used. The defaults are <see cref="ConduitFrictionMethod.ReedPilehvari"/> and
 /// <see cref="TurbulentFlowIndexRule.LaminarWallStress"/>.</item>
-/// <item>The result is never below the laminar gradient at the same velocity.</item>
+/// <item>The result is never below the laminar gradient at the same velocity, except with
+/// <see cref="ConduitFrictionMethod.ApparentPowerLaw"/>.</item>
 /// </list>
 /// Gradients are converted to wall stress by τw = (Dh/4)·dp/ds.
 /// </summary>
@@ -590,7 +628,7 @@ public static class ConduitFriction
         {
             throw new ArgumentOutOfRangeException(nameof(roughness), roughness, "The roughness must be non-negative and finite.");
         }
-        if (method is not (ConduitFrictionMethod.ReedPilehvari or ConduitFrictionMethod.HydraulicDiameter))
+        if (method is not (ConduitFrictionMethod.ReedPilehvari or ConduitFrictionMethod.HydraulicDiameter or ConduitFrictionMethod.ApparentPowerLaw))
         {
             throw new ArgumentOutOfRangeException(nameof(method), method, "Unknown method.");
         }
@@ -607,6 +645,10 @@ public static class ConduitFriction
         if (meanVelocity == 0.0)
         {
             return new ConduitFlow(0.0, 0.0, FlowRegime.Laminar, 0.0, flowCurve.FlowBehaviourIndex(0.0), 0.0);
+        }
+        if (method == ConduitFrictionMethod.ApparentPowerLaw)
+        {
+            return ApparentPowerLawFlow(flowCurve.Law, conduit, density, meanVelocity, nominalShearRate);
         }
         double speed = Math.Abs(meanVelocity);
         double rate = Math.Abs(nominalShearRate);
@@ -643,6 +685,91 @@ public static class ConduitFriction
         {
             TurbulenceWeight = double.IsNaN(gradient) ? Numeric.UNDEF_DOUBLE : weight,
         };
+    }
+
+    /// <summary>
+    /// The flow with <see cref="ConduitFrictionMethod.ApparentPowerLaw"/> at a velocity v ≠ 0 with the nominal wall shear rate γ̇N.
+    /// </summary>
+    private static ConduitFlow ApparentPowerLawFlow(IRheologicalLaw law, Conduit conduit, double density, double meanVelocity,
+        double nominalShearRate)
+    {
+        double dh = conduit.HydraulicDiameter;
+        double speed = Math.Abs(meanVelocity);
+        double rate = Math.Abs(nominalShearRate);
+        bool pipe = conduit.Shape == ConduitShape.Pipe;
+        double n = law is HerschelBulkleyLaw herschelBulkley
+            ? herschelBulkley.FlowBehaviourIndex
+            : Math.Max(law.ShearStressDerivative(rate) * rate / law.ShearStress(rate), MinimumDodgeMetznerFlowBehaviourIndex);
+        // The wall shear rate of a power law with the index n, and the stress of the law there
+        double wallRate = pipe ? rate * (3.0 * n + 1.0) / (4.0 * n) : rate * (2.0 * n + 1.0) / (3.0 * n);
+        double stress = law.ShearStress(wallRate);
+        double reynolds = MetznerReedReynoldsNumber(conduit.Shape, density, speed, stress);
+        double laminarGradient = 4.0 * stress / dh;
+        double sign = meanVelocity > 0.0 ? 1.0 : -1.0;
+        if (!(n > 0.0) || !(reynolds > 0.0) || double.IsInfinity(reynolds) || double.IsNaN(laminarGradient))
+        {
+            return new ConduitFlow(Numeric.UNDEF_DOUBLE, Numeric.UNDEF_DOUBLE, FlowRegime.Laminar, Numeric.UNDEF_DOUBLE, n, Numeric.UNDEF_DOUBLE)
+            {
+                TurbulenceWeight = Numeric.UNDEF_DOUBLE,
+            };
+        }
+        double reynoldsLaminar = ReynoldsNumberLimitLaminar(n);
+        double reynoldsTurbulent = ReynoldsNumberLimitTurbulent(n);
+        double gradient = laminarGradient;
+        FlowRegime regime = FlowRegime.Laminar;
+        double weight = 0.0;
+        if (n < 2.0 && reynolds > reynoldsLaminar)
+        {
+            double m = Math.Max(n, MinimumDodgeMetznerFlowBehaviourIndex);
+            double darcy;
+            if (reynolds >= reynoldsTurbulent)
+            {
+                regime = FlowRegime.Turbulent;
+                weight = 1.0;
+                darcy = ThreeStepDodgeMetzner(reynolds, m);
+            }
+            else
+            {
+                regime = FlowRegime.Transitional;
+                weight = (reynolds - reynoldsLaminar) / (reynoldsTurbulent - reynoldsLaminar);
+                double lower = (pipe ? 64.0 : 96.0) / reynoldsLaminar;
+                darcy = lower + weight * (ThreeStepDodgeMetzner(reynoldsTurbulent, m) - lower);
+            }
+            gradient = darcy * density * speed * speed / (2.0 * dh);
+        }
+        return new ConduitFlow(sign * gradient, sign * gradient * dh / 4.0, regime, reynolds, n, sign * laminarGradient)
+        {
+            TurbulenceWeight = weight,
+        };    }
+
+    /// <summary>
+    /// Darcy factor 4f from the Dodge–Metzner equation for smooth walls with the constant 0.395,
+    /// x + (4/n^0.75)·(2 − n)·log10(x) = (4/n^0.75)·log10(Re) − 0.395/n^1.2 in x = 1/√f, with three Newton steps from x = 10
+    /// (<see cref="ConduitFrictionMethod.ApparentPowerLaw"/>). A step to x ≤ 0 halves x instead.
+    /// </summary>
+    private static double ThreeStepDodgeMetzner(double reynoldsNumber, double flowBehaviourIndex)
+    {
+        const double ln10 = 2.302585092994046;
+        double coefficient = 4.0 / Math.Pow(flowBehaviourIndex, 0.75);
+        double constant = coefficient * Math.Log10(reynoldsNumber) - 0.395 / Math.Pow(flowBehaviourIndex, 1.2);
+        double logarithmicCoefficient = coefficient * (2.0 - flowBehaviourIndex);
+        double x = 10.0;
+        for (int iteration = 0; iteration < 3; iteration++)
+        {
+            double residual = x + logarithmicCoefficient * Math.Log10(x) - constant;
+            double next = x - residual / (1.0 + logarithmicCoefficient / (x * ln10));
+            if (!(next > 0.0) || double.IsInfinity(next))
+            {
+                next = 0.5 * x;
+            }
+            if (Math.Abs(next - x) <= 1e-12 * Math.Max(1.0, x))
+            {
+                x = next;
+                break;
+            }
+            x = next;
+        }
+        return 4.0 / (x * x);
     }
 
     /// <summary>
