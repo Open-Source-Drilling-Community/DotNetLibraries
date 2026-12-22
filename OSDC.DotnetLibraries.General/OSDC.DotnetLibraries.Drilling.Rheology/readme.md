@@ -40,6 +40,8 @@ In NORCE Models' `FrictionModelCostBenchmarks`, a Robertson–Stiff laminar solv
 
 **1.5.0** adds a third, reduced method, `ConduitFrictionMethod.ApparentPowerLaw`: the friction of `HerschelBulkleyWallLoss` in OSDC.DotNetLibraries.Drilling.SimplifiedTransientModel, which is written for speed (see *The reduced method* below). For Herschel–Bulkley, power-law, Bingham and Newtonian laws it gives the results of that package within 2·10⁻¹⁵, and a turbulent call costs about 145 ns instead of 400 ns with `ReedPilehvari`. Nothing else changes.
 
+**1.6.0** adds a gel strength that builds up at rest and breaks down in flow, `GelModel` and `GelState`. Nothing else changes.
+
 ## Contents
 
 ### Rheological laws (`IRheologicalLaw`)
@@ -162,6 +164,29 @@ CorrectedRheogram? corrected = RheometerCorrection.Correct(CouetteRheometer.Fann
 - **Limits:** φ was fitted at low Reynolds number and for fluids without thixotropy. `Correct` returns null when no Herschel–Bulkley law fits the readings, for example when the torque falls with the speed.
 
 References: Krieger and Elrod, J. Appl. Phys. 24 (1953) 134; Skadsem and Saasen, Appl. Rheol. 29 (2019) 173, doi 10.1515/arh-2019-0015; Lac and Parry, J. Rheol. 61 (2017) 833, doi 10.1122/1.4986925.
+
+### Gel strength (`GelModel`, `GelState`)
+
+Gel strength that builds up while the fluid rests and breaks down when it flows, after Bjørkevoll et al. (2003). It is the stress that the gel adds to the yield stress. `GelModel` holds the parameters, `GelState` the gel of one fluid element, for example a grid cell.
+
+```csharp
+// Gel readings at 10 s, 10 min and 30 min [Pa], less the stress of the broken fluid at the same speed
+(double slope, double time) = GelModel.FitBuildUp(new[] { 10.0, 600.0, 1800.0 }, gelStrengths);
+var gel = new GelModel(slope, time, fastFraction: 0.7, fastBreakTime: 10.0, slowBreakTime: 100.0); // break-down values of the mud
+
+state = standsStill ? gel.Rest(state, dt) : gel.Flow(state, dt);
+var law = new HerschelBulkleyLaw(yieldStress + gel.Strength(state), consistency, flowIndex);
+```
+
+- **Build-up:** C·ln(1 + t/tb), which is the logarithmic law of the paper after a short time and zero at the start. `FitBuildUp` takes two or more gel strengths.
+- **Break-down:** a fast and a slow exponential in time, independent of the shear rate as measured from 3 to 10 1/s. The times and the fast fraction have no default. For the Laponite fluid of the paper the slow time was 1.7 min, the fast one at most about 10 s, and the fast part 60 to 85 % of the strength.
+- **Interrupted rest or flow:** each part goes on along its own build-up curve from what it has left. This is an assumption of this package; the paper gives no law for it.
+- **Temperature (optional):** a factor (T/Tref)^b on the strength, after Gandelman et al. (2007), who found nearly the same growth with time from 4 to 54 °C. b was −6.7 for their n-paraffin mud. It must be measured for each mud (`FitTemperatureExponent`), since clay muds can gel more when hot. The break-down times are taken as independent of temperature, which the paper did not test.
+- **Pressure** is not included. Gandelman et al. found little influence, and no published law for it was found.
+
+`Rest` and `Flow` are exact for any time step. The caller decides whether the fluid stands still. The logarithmic law should be checked against long rests when they matter: fitted to the gels after 30 and about 60 min of two bentonite muds (Ghofrani et al. 2000), it is 10 % low to 21 % high up to two days.
+
+References: Bjørkevoll, Rommetveit, Aas, Gjeraldstveit and Merlo, SPE/IADC 79843 (2003); Gandelman et al., SPE/IADC 105881 (2007); Ghofrani, Bosch and Strahl, J. Can. Pet. Tech. 39 (2000) no. 5, 41.
 
 ## Building and testing
 
